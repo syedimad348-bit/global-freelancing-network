@@ -694,7 +694,7 @@ function DashboardOverview({ user, setActive, onOpenTrickModal }) {
           </div>
           <div>
             <div className="text-2xl sm:text-3xl font-black text-ink">
-              {loading ? '…' : (stats.total ? stats.total.toLocaleString() : '1,248')}
+              {loading ? '…' : (stats.total ? stats.total.toLocaleString() : '0')}
             </div>
             <p className="text-xs text-emerald-600 font-semibold mt-1 flex items-center gap-1">
               <TrendingUp className="w-3.5 h-3.5" />

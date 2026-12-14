@@ -33,6 +33,24 @@ app.use(cors({
 app.use(express.json());
 app.use(cookieParser());
 
+// Lazy live cache warmer — first request triggers cache warm, not module load.
+// Prevents cold-start timeouts when external job sources are slow/unreachable.
+let cacheWarmed = false;
+async function warmLiveCache() {
+  if (cacheWarmed) return;
+  cacheWarmed = true;
+  try {
+    const c = await refreshLiveJobCache();
+    console.log(`✅ Live cache ready: ${c.jobs.length} jobs`);
+  } catch (e) {
+    console.log('Cache warm error:', e.message);
+  }
+}
+app.use((_req, _res, next) => {
+  void warmLiveCache();
+  next();
+});
+
 // ── Routes (registered before DB — serve from cache when DB unavailable) ──────
 app.get('/', (_req, res) => res.json({ message: 'JobRadar API is running.' }));
 app.get('/api/health', async (_req, res) => {
@@ -82,25 +100,13 @@ const PORT = process.env.PORT || 8000;
 module.exports = app;
 module.exports.app = app;
 
-// Warm live cache on module load (works for both local server and Vercel cold starts)
-let cacheWarmed = false;
-async function warmLiveCache() {
-  if (cacheWarmed) return;
-  cacheWarmed = true;
-  try {
-    const c = await refreshLiveJobCache();
-    console.log(`✅ Live cache ready: ${c.jobs.length} jobs`);
-  } catch (e) {
-    console.log('Cache warm error:', e.message);
-  }
+// Only listen when NOT on Vercel serverless (e.g. local dev or VPS).
+// Vercel invokes module.exports as the handler directly.
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`✅ Server running on port ${PORT}`);
+  });
 }
-
-// Call warmLiveCache on module load
-warmLiveCache();
-
-app.listen(PORT, () => {
-  console.log(`✅ Server running on port ${PORT}`);
-});
 
 // ── Database connection (non-fatal) ───────────────────────────────────────────
 function encodeMongoURI(uri) {
