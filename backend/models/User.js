@@ -62,6 +62,12 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    cvProfile: {
+      skills: [{ type: String, default: [] }],
+      roles: [{ type: String, default: [] }],
+      keywords: [{ type: String, default: [] }],
+      experienceYears: { type: Number, default: 0 },
+    },
   },
   { timestamps: true }
 );

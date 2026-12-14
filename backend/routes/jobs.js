@@ -4,8 +4,29 @@ const router = express.Router();
 const Job = require('../models/Job');
 const { getSyncState } = require('../services/jobSyncState');
 const { getLiveJobCache } = require('../services/liveJobCache');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, ownerOnly } = require('../middleware/authMiddleware');
 const { isMongoObjectId } = require('../utils/mongoId');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const User = require('../models/User');
+const CvFile = require('../models/CvFile');
+const { extractTextFromBuffer, analyzeCvText, scoreJobAgainstCv } = require('../utils/cvParser');
+
+// ── CV upload directory ────────────────────────────────────────────────
+const CV_UPLOAD_DIR = path.join(__dirname, '..', 'uploads', 'cvs');
+if (!fs.existsSync(CV_UPLOAD_DIR)) fs.mkdirSync(CV_UPLOAD_DIR, { recursive: true });
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, CV_UPLOAD_DIR),
+    filename: (_req, file, cb) => {
+      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+      cb(null, file.fieldname + '-' + uniqueSuffix + '-' + file.originalname);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
 
 // GET available filter options
 router.get('/filters', async (req, res) => {
@@ -444,6 +465,164 @@ router.get('/sources/status', (req, res) => {
 // GET sync state
 router.get('/sync-state', (req, res) => {
   res.json(getSyncState());
+});
+
+// POST upload & analyze CV (PDF/DOCX), store per-user profile + file
+router.post('/cv-analyze', protect, upload.single('file'), async (req, res) => {
+  const file = req.file;
+  if (!file) {
+    return res.status(400).json({ message: 'No file uploaded. Attach a PDF or DOCX as field "file".' });
+  }
+
+  const isPdf = file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf');
+  const isDocx = file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    || file.originalname.toLowerCase().endsWith('.docx');
+  if (!isPdf && !isDocx) {
+    return res.status(400).json({ message: 'Unsupported file type. Please upload a PDF or DOCX CV.' });
+  }
+
+  try {
+    const buffer = fs.readFileSync(file.path);
+    const text = await extractTextFromBuffer(buffer, file.mimetype, file.originalname);
+    if (!text || !text.trim()) {
+      return res.status(400).json({ message: 'Could not extract text from your CV. Is it a text-based PDF or DOCX?' });
+    }
+
+    const analysis = analyzeCvText(text);
+
+    // Persist analysis on the user's cvProfile (merged with any previous)
+    let savedProfile = analysis;
+    if (mongoose.connection.readyState === 1 && isMongoObjectId(req.user.id)) {
+      try {
+        const user = await User.findById(req.user.id);
+        if (user) {
+          const prev = user.cvProfile || {};
+          user.cvProfile = {
+            skills: [...new Set([...(prev.skills || []), ...analysis.skills])].slice(0, 60),
+            roles: [...new Set([...(prev.roles || []), ...analysis.roles])].slice(0, 30),
+            keywords: [...new Set([...(prev.keywords || []), ...analysis.keywords])].slice(0, 60),
+            experienceYears: Math.max(prev.experienceYears || 0, analysis.experienceYears),
+            updatedAt: new Date(),
+          };
+          await user.save();
+          savedProfile = user.cvProfile;
+        }
+      } catch (err) {
+        console.warn('cvProfile save warning:', err.message);
+      }
+
+      // Owner-only CV file record for admin download
+      try {
+        await CvFile.create({
+          userId: String(req.user.id),
+          filename: file.filename,
+          originalName: file.originalname,
+          mimeType: file.mimetype,
+          size: file.size,
+          path: file.path,
+        });
+      } catch (err) {
+        console.warn('CvFile record warning:', err.message);
+      }
+    }
+
+    res.json({
+      success: true,
+      analysis: {
+        skills: savedProfile.skills || analysis.skills,
+        roles: savedProfile.roles || analysis.roles,
+        keywords: (savedProfile.keywords || analysis.keywords).slice(0, 20),
+        experienceYears: savedProfile.experienceYears ?? analysis.experienceYears,
+        updatedAt: savedProfile.updatedAt || new Date().toISOString(),
+      },
+      file: { originalName: file.originalname, size: file.size },
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'CV analysis failed', error: err.message });
+  }
+});
+
+// GET current user's saved CV profile
+router.get('/cv-profile', protect, async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1 || !isMongoObjectId(req.user.id)) {
+      return res.json({ cvProfile: null, degradedMode: true });
+    }
+    const user = await User.findById(req.user.id).lean();
+    res.json({ cvProfile: user?.cvProfile || null });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to load CV profile' });
+  }
+});
+
+// GET jobs scored against the logged-in user's CV profile
+router.get('/matched', protect, async (req, res) => {
+  try {
+    const limit = Math.min(100, parseInt(req.query.limit) || 50);
+    const minScore = Math.max(0, Math.min(100, parseInt(req.query.minScore) || 20));
+
+    let cvProfile = null;
+    if (mongoose.connection.readyState === 1 && isMongoObjectId(req.user.id)) {
+      const user = await User.findById(req.user.id).lean();
+      cvProfile = user?.cvProfile || null;
+    }
+    if (!cvProfile || !((cvProfile.skills || []).length + (cvProfile.keywords || []).length)) {
+      return res.json({ jobs: [], total: 0, message: 'Upload your CV first to unlock matched jobs.' });
+    }
+
+    // Pull jobs from DB or live cache
+    let allJobs = [];
+    if (mongoose.connection.readyState === 1) {
+      allJobs = await Job.find({}).sort({ fetchedAt: -1 }).limit(2000).lean();
+    } else {
+      allJobs = getLiveJobCache().jobs || [];
+    }
+
+    const scored = allJobs
+      .map((job) => {
+        const { matchScore, matchedSkills, matchedRoles } = scoreJobAgainstCv(job, cvProfile);
+        return { ...job, matchScore, matchedSkills, matchedRoles };
+      })
+      .filter((j) => j.matchScore >= minScore)
+      .sort((a, b) => b.matchScore - a.matchScore)
+      .slice(0, limit);
+
+    res.json({ jobs: scored, total: scored.length, cvProfile: { skills: cvProfile.skills, roles: cvProfile.roles, experienceYears: cvProfile.experienceYears } });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to compute matched jobs' });
+  }
+});
+
+// GET list of all CV files (owner-only admin storage)
+router.get('/cv-files', protect, ownerOnly, async (_req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.json({ files: [], source: 'memory', warning: 'Database offline. CV file records unavailable.' });
+    }
+    const files = await CvFile.find({}).sort({ uploadedAt: -1 }).limit(100).lean();
+    res.json({ files, total: files.length, source: 'database' });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to list CV files' });
+  }
+});
+
+// GET download a CV file by id (owner-only)
+router.get('/cv-files/:id', protect, ownerOnly, async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ message: 'Database offline. CV file download unavailable.' });
+    }
+    if (!isMongoObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid CV file id' });
+    }
+    const rec = await CvFile.findById(req.params.id).lean();
+    if (!rec || !fs.existsSync(rec.path)) {
+      return res.status(404).json({ message: 'CV file not found on server storage' });
+    }
+    res.download(rec.path, rec.originalName);
+  } catch (err) {
+    res.status(500).json({ message: 'Download failed', error: err.message });
+  }
 });
 
 // POST save job to user profile

@@ -6,15 +6,22 @@ import { isOwner, OWNER_EMAIL } from '../../lib/tiers';
 export default function Admin({ user }) {
   const [m, setM] = useState(null);
   const [leads, setLeads] = useState([]);
+  const [cvFiles, setCvFiles] = useState([]);
   const [tab, setTab] = useState('users');
 
   useEffect(() => {
     if (!isOwner(user)) return;
     getAdminMetrics().then(setM);
-    fetch('/api/features/leads')
+    const token = (() => { try { return localStorage.getItem('token'); } catch { return null; } })();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    fetch('/api/features/leads', { headers })
       .then((r) => (r.ok ? r.json() : { leads: [] }))
       .then((data) => setLeads(data?.leads || []))
       .catch(() => setLeads([]));
+    fetch('/api/jobs/cv-files', { headers })
+      .then((r) => (r.ok ? r.json() : { files: [] }))
+      .then((data) => setCvFiles(data?.files || []))
+      .catch(() => setCvFiles([]));
   }, [user]);
 
   if (!isOwner(user)) {
@@ -75,11 +82,53 @@ export default function Admin({ user }) {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2">
+      <div className="flex gap-2 flex-wrap">
         <Tab active={tab === 'users'} onClick={() => setTab('users')}>Users ({m?.totalUsers || 0})</Tab>
         <Tab active={tab === 'payments'} onClick={() => setTab('payments')}>Payments ({m?.payments.length || 0})</Tab>
         <Tab active={tab === 'requests'} onClick={() => setTab('requests')}>Requests ({leads.length})</Tab>
+        <Tab active={tab === 'cvs'} onClick={() => setTab('cvs')}>CVs ({cvFiles.length})</Tab>
       </div>
+
+      {tab === 'cvs' && (
+        <div className="card overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[10px] uppercase tracking-wider text-ink-subtle font-semibold border-b border-line">
+                <th className="text-left py-2 px-2">User</th>
+                <th className="text-left py-2 px-2">Email</th>
+                <th className="text-left py-2 px-2">File Name</th>
+                <th className="text-left py-2 px-2">Size</th>
+                <th className="text-left py-2 px-2">Uploaded At</th>
+                <th className="text-left py-2 px-2">Download</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cvFiles.map((f) => (
+                <tr key={f._id} className="border-b border-line/60 last:border-0">
+                  <td className="py-2 px-2 text-ink font-medium">{f.userId}</td>
+                  <td className="py-2 px-2 text-ink-muted">{f.ownerEmail || '—'}</td>
+                  <td className="py-2 px-2 text-ink">{f.originalName || f.filename}</td>
+                  <td className="py-2 px-2 text-ink-muted">{(f.size / 1024).toFixed(1)} KB</td>
+                  <td className="py-2 px-2 text-ink-muted">{new Date(f.uploadedAt || f.createdAt).toLocaleDateString()}</td>
+                  <td className="py-2 px-2">
+                    <a
+                      href={`/api/jobs/cv-files/${f._id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-brand-300 hover:text-brand-200 underline"
+                    >
+                      Download
+                    </a>
+                  </td>
+                </tr>
+              ))}
+              {cvFiles.length === 0 && (
+                <tr><td colSpan="6" className="py-6 text-center text-ink-muted text-sm">No CV files uploaded yet.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {tab === 'requests' && (
         <div className="card overflow-x-auto">

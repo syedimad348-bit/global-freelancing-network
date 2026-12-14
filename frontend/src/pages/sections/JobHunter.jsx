@@ -37,15 +37,74 @@ export function formatRelative(iso) {
   return `${Math.floor(days / 7)}w ago`;
 }
 
-export default function JobHunter() {
+export default function JobHunter({ user }) {
   const [appliesLeft, setAppliesLeft] = useState(() => getAppliesLeft());
   const [appliesUnlimited, setAppliesUnlimited] = useState(false);
+
+  // ── CV state ──
+  const [cvProfile, setCvProfile] = useState(null);
+  const [cvUploading, setCvUploading] = useState(false);
+  const [cvError, setCvError] = useState(null);
+  const [cvDragOver, setCvDragOver] = useState(false);
+  const [matchedOnly, setMatchedOnly] = useState(false);
+  const cvInputRef = useRef(null);
 
   useEffect(() => {
     const onApplies = () => setAppliesLeft(getAppliesLeft());
     window.addEventListener('applies-changed', onApplies);
     return () => window.removeEventListener('applies-changed', onApplies);
   }, []);
+
+  // Hydrate saved CV profile (if any) on mount
+  useEffect(() => {
+    apiFetch('/api/jobs/cv-profile').then((d) => {
+      if (d?.cvProfile?.skills?.length) setCvProfile(d.cvProfile);
+    }).catch(() => {});
+  }, []);
+
+  const uploadCv = useCallback(async (file) => {
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
+    const isDocx = file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || lower.endsWith('.docx');
+    if (!isPdf && !isDocx) {
+      setCvError('Please upload a PDF or DOCX file.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setCvError('File is too large. Max 5 MB.');
+      return;
+    }
+    setCvUploading(true);
+    setCvError(null);
+    try {
+      const token = (() => { try { return localStorage.getItem('token'); } catch { return null; } })();
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/jobs/cv-analyze', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.message || payload?.error?.message || 'CV upload failed');
+      setCvProfile(payload.analysis);
+      // Refresh job list (and re-score if matched mode follows)
+      setPage(1);
+      fetchJobs();
+    } catch (err) {
+      setCvError(err.message || 'CV upload failed. Please try again.');
+    } finally {
+      setCvUploading(false);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCvDrop = (e) => {
+    e.preventDefault();
+    setCvDragOver(false);
+    uploadCv(e.dataTransfer?.files?.[0]);
+  };
 
   // Hydrate applies from DB on mount
   useEffect(() => {
@@ -97,50 +156,95 @@ export default function JobHunter() {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({
-        page,
-        limit: PAGE_SIZE,
-        maxAgeHours: 0,
-      });
-      if (debouncedSearch) params.set('search', debouncedSearch);
-      if (source !== 'All') params.set('source', source);
-      if (folder !== 'All') params.set('folder', folder);
-      if (type !== 'All') params.set('type', type);
-      if (remote !== 'any') params.set('remote', remote);
-      if (country !== 'All') params.set('country', country);
-      if (sort !== 'newest') params.set('sort', sort);
-      const data = await apiFetch(`/api/jobs?${params}`);
-      let list = data.jobs || [];
-
-      if (sort === 'newest') {
-        list.sort((a, b) => {
-          const ta = a.postedAt || a.fetchedAt || 0;
-          const tb = b.postedAt || b.fetchedAt || 0;
-          return new Date(tb) - new Date(ta);
+      if (matchedOnly && cvProfile) {
+        try {
+          const all = await apiFetch('/api/jobs/matched');
+          const list = (all.jobs || []).map((j) => ({ ...j, freshness: '' }));
+          setJobs(list);
+          setTotal(all.total || list.length);
+          setPages(1);
+          setWarning(all.warning || null);
+          setLastFetch(new Date());
+        } catch (matchedErr) {
+          // Fall back to normal jobs if matched endpoint fails (e.g., backend not deployed yet)
+          console.warn('Matched jobs endpoint failed, falling back to normal jobs:', matchedErr.message);
+          setMatchedOnly(false);
+          const params = new URLSearchParams({
+            page,
+            limit: PAGE_SIZE,
+            maxAgeHours: 0,
+          });
+          if (debouncedSearch) params.set('search', debouncedSearch);
+          if (source !== 'All') params.set('source', source);
+          if (folder !== 'All') params.set('folder', folder);
+          if (type !== 'All') params.set('type', type);
+          if (remote !== 'any') params.set('remote', remote);
+          if (country !== 'All') params.set('country', country);
+          if (sort !== 'newest') params.set('sort', sort);
+          const data = await apiFetch(`/api/jobs?${params}`);
+          let list = data.jobs || [];
+          if (sort === 'newest') {
+            list.sort((a, b) => {
+              const ta = a.postedAt || a.fetchedAt || 0;
+              const tb = b.postedAt || b.fetchedAt || 0;
+              return new Date(tb) - new Date(ta);
+            });
+          } else if (sort === 'company') {
+            list.sort((a, b) => (a.company || '').localeCompare(b.company || ''));
+          }
+          setJobs(list);
+          setTotal(data.total || list.length);
+          setPages(data.pages || 1);
+          setWarning(data.warning || null);
+          setSyncState(data.sync || null);
+          setLastFetch(new Date());
+        }
+      } else {
+        const params = new URLSearchParams({
+          page,
+          limit: PAGE_SIZE,
+          maxAgeHours: 0,
         });
-      } else if (sort === 'company') {
-        list.sort((a, b) => (a.company || '').localeCompare(b.company || ''));
+        if (debouncedSearch) params.set('search', debouncedSearch);
+        if (source !== 'All') params.set('source', source);
+        if (folder !== 'All') params.set('folder', folder);
+        if (type !== 'All') params.set('type', type);
+        if (remote !== 'any') params.set('remote', remote);
+        if (country !== 'All') params.set('country', country);
+        if (sort !== 'newest') params.set('sort', sort);
+        const data = await apiFetch(`/api/jobs?${params}`);
+        let list = data.jobs || [];
+
+        if (sort === 'newest') {
+          list.sort((a, b) => {
+            const ta = a.postedAt || a.fetchedAt || 0;
+            const tb = b.postedAt || b.fetchedAt || 0;
+            return new Date(tb) - new Date(ta);
+          });
+        } else if (sort === 'company') {
+          list.sort((a, b) => (a.company || '').localeCompare(b.company || ''));
+        }
+
+        setJobs(list);
+        setTotal(data.total || list.length);
+        setPages(data.pages || 1);
+        setWarning(data.warning || null);
+        setSyncState(data.sync || null);
+        setLastFetch(new Date());
+
+        const srcSet = [...new Set(list.map((j) => j.source).filter(Boolean))].sort();
+        if (srcSet.length > allSources.length) setAllSources(srcSet);
+
+        const folderSet = [...new Set(list.map((j) => j.folder).filter(Boolean))].sort();
+        if (folderSet.length > allFolders.length) setAllFolders(folderSet);
       }
-
-      setJobs(list);
-      setTotal(data.total || list.length);
-      setPages(data.pages || 1);
-      setWarning(data.warning || null);
-      setSyncState(data.sync || null);
-      setLastFetch(new Date());
-
-      const srcSet = [...new Set(list.map((j) => j.source).filter(Boolean))].sort();
-      if (srcSet.length > allSources.length) setAllSources(srcSet);
-
-      const folderSet = [...new Set(list.map((j) => j.folder).filter(Boolean))].sort();
-      if (folderSet.length > allFolders.length) setAllFolders(folderSet);
     } catch (err) {
       setError(err.message || 'Failed to load jobs');
     } finally {
       setLoading(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedSearch, source, folder, type, remote, country, sort]);
+  }, [page, debouncedSearch, source, folder, type, remote, country, sort, matchedOnly, cvProfile]);
 
   useEffect(() => { fetchJobs(); }, [fetchJobs]);
 
@@ -277,6 +381,79 @@ export default function JobHunter() {
           </p>
         )}
       </div>
+
+      {/* CV upload banner */}
+      {(cvProfile || true) && (
+        <div className="relative overflow-hidden rounded-2xl border border-emerald-300/30 bg-gradient-to-r from-emerald-50 via-white to-emerald-100 text-ink p-5 sm:p-6 shadow-[0_10px_40px_-15px_rgba(16,185,129,0.3)]">
+          <div aria-hidden className="absolute inset-0 opacity-20 pointer-events-none" style={{
+            backgroundImage:
+              'radial-gradient(circle at 20% 20%, rgba(16,185,129,0.15), transparent 40%), radial-gradient(circle at 80% 80%, rgba(5,150,105,0.1), transparent 40%)',
+          }} />
+          <div className="relative">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+                  CV matching
+                </p>
+                <h2 className="mt-1 text-lg font-black text-ink">
+                  {cvProfile ? 'Your CV profile is loaded.' : 'Upload your CV to match jobs to your skills.'}
+                </h2>
+                {cvProfile ? (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {(cvProfile.skills || []).slice(0, 8).map((s) => (
+                      <span key={s} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 border border-emerald-300/30">{s}</span>
+                    ))}
+                    {(cvProfile.roles || []).slice(0, 4).map((r) => (
+                      <span key={r} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 border border-emerald-300/30">{r}</span>
+                    ))}
+                    {typeof cvProfile.experienceYears === 'number' && cvProfile.experienceYears > 0 && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 border border-emerald-300/30">{cvProfile.experienceYears}+ yrs</span>
+                    )}
+                  </div>
+                ) : null}
+                <label
+                  onDragOver={(e) => { e.preventDefault(); setCvDragOver(true); }}
+                  onDragLeave={() => setCvDragOver(false)}
+                  onDrop={handleCvDrop}
+                  className="mt-4 inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-emerald-600 text-white font-bold text-sm cursor-pointer hover:bg-emerald-500 transition-colors"
+                >
+                  {cvUploading ? 'Uploading…' : 'Choose a PDF or DOCX'}
+                  <input
+                    ref={cvInputRef}
+                    type="file"
+                    accept=".pdf,.docx,.doc"
+                    className="hidden"
+                    onChange={(e) => { uploadCv(e.target.files?.[0]); e.target.value = ''; }}
+                  />
+                </label>
+                {cvDragOver && <p className="mt-2 text-xs text-emerald-700">Drop your CV file here</p>}
+                {cvError && <p className="mt-2 text-xs text-rose-500 font-bold">{cvError}</p>}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={() => setMatchedOnly((v) => !v)}
+                  className={[
+                    'px-4 py-2 rounded-xl text-sm font-bold border transition-colors',
+                    matchedOnly
+                      ? 'bg-ink text-white border-ink'
+                      : 'bg-surface text-ink-muted border-line hover:text-ink',
+                  ].join(' ')}
+                >
+                  {matchedOnly ? 'Showing matched only' : 'Show matched only'}
+                </button>
+                {cvProfile && (
+                  <button
+                    onClick={() => apiFetch('/api/jobs/cv-profile').then((d) => setCvProfile(d.cvProfile || null)).catch(() => {})}
+                    className="px-4 py-2 rounded-xl text-sm font-bold border border-line bg-surface text-ink-muted hover:text-ink transition-colors"
+                  >
+                    Refresh profile
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {appliesUnlimited ? null : appliesLeft <= 0 ? (
         <div className="rounded-2xl border border-amber-400/40 bg-gradient-to-r from-amber-50 to-amber-100 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-ink">
@@ -529,6 +706,14 @@ function JobCard({ job, saved, appliesLeft, onSave, onApply, onOpen, appliesUnli
             Remote
           </span>
         )}
+        {typeof job.matchScore === 'number' && (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ring-1"
+            style={{ backgroundColor: 'rgba(16,185,129,' + Math.min(0.35, job.matchScore / 100 * 0.35) + ')', borderColor: 'rgba(16,185,129,' + Math.min(0.6, job.matchScore / 100 * 0.6) + ')', color: '#34d399' }}
+          >
+            Match {job.matchScore}%
+          </span>
+        )}
         {(job.tags || []).slice(0, 3).map((t) => {
           const tagColors = [
             'bg-sky-500/15 text-sky-300 ring-sky-400/30',
@@ -631,6 +816,29 @@ function JobDrawer({ job, saved, onSave, appliesLeft, appliesUnlimited, onApply,
                   <span key={t} className="text-xs px-2.5 py-1 rounded-full bg-canvas border border-line text-ink">{t}</span>
                 ))}
               </div>
+            </div>
+          )}
+
+          {typeof job.matchScore === 'number' && (
+            <div className="mt-6 rounded-xl border border-emerald-300/30 bg-emerald-50 px-4 py-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase tracking-wider text-emerald-700 font-bold">CV match</span>
+                <span className="text-sm font-black text-emerald-700">{job.matchScore}%</span>
+              </div>
+              {job.matchedSkills?.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {job.matchedSkills.map((s) => (
+                    <span key={s} className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 border border-emerald-300/30">{s}</span>
+                  ))}
+                </div>
+              )}
+              {job.matchedRoles?.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {job.matchedRoles.map((r) => (
+                    <span key={r} className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 border border-emerald-300/30">{r}</span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
