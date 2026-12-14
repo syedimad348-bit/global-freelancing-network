@@ -89,6 +89,7 @@ export default function JobHunter({ user }) {
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(payload?.message || payload?.error?.message || 'CV upload failed');
       setCvProfile(payload.analysis);
+      setMatchedOnly(true);
       // Refresh job list (and re-score if matched mode follows)
       setPage(1);
       fetchJobs();

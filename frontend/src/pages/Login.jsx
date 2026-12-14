@@ -55,7 +55,7 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-dvh bg-gradient-to-b from-[#052E22] via-[#064E3B] to-[#052E22] text-ink font-sans antialiased relative flex items-center justify-center p-4 sm:p-6 lg:p-8 overflow-y-auto">
+    <div className="h-dvh bg-gradient-to-b from-[#052E22] via-[#064E3B] to-[#052E22] text-ink font-sans antialiased relative flex items-center justify-center p-4 sm:p-6 lg:p-8 overflow-hidden">
       {/* Decorative gradient blobs */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute -top-40 -left-40 w-96 h-96 rounded-full bg-emerald-400/15 blur-[150px]" />
@@ -66,13 +66,14 @@ export default function Login() {
       </div>
 
       {/* Single centered login card */}
-      <div className="relative z-10 w-full max-w-md max-h-full origin-center will-change-transform [@media(max-height:840px)]:scale-[0.95] [@media(max-height:720px)]:scale-[0.88] [@media(max-height:600px)]:scale-[0.8] [@media(max-height:520px)]:scale-[0.7]">
+      <div className="relative z-10 w-full max-w-md max-h-full origin-center will-change-transform flex flex-col justify-center [@media(max-height:840px)]:scale-[0.95] [@media(max-height:720px)]:scale-[0.88] [@media(max-height:600px)]:scale-[0.8] [@media(max-height:520px)]:scale-[0.7]">
         <motion.div
           initial={{ opacity: 0, y: 20, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          className="flex flex-col max-h-full"
         >
-            <div className="relative rounded-3xl overflow-y-auto bg-white/95 backdrop-blur-xl border border-white/20 shadow-[0_25px_50px_-12px_rgba(5,46,34,0.4)] max-h-[85vh]">
+            <div className="relative rounded-3xl bg-white/95 backdrop-blur-xl border border-white/20 shadow-[0_25px_50px_-12px_rgba(5,46,34,0.4)] overflow-hidden max-h-full overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
             <div className="p-6 sm:p-8 lg:p-10">
 
               {/* Logo & Brand */}

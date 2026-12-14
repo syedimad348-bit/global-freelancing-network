@@ -68,14 +68,18 @@ export async function apiFetch(path, options = {}, meta = {}) {
       });
       clearTimeout(timeoutHandle);
 
+      const contentType = response.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+
       if (response.status === 401 && requireAuth) {
         await refreshSession();
         continue;
       }
 
-      const payload = parseAs === "json" ? await response.json() : await response.text();
+      const payload = isJson ? await response.json() : await response.text();
       if (!response.ok) {
-        throw new Error(payload?.error?.message || payload?.message || "Request failed");
+        const msg = isJson ? (payload?.error?.message || payload?.message || "Request failed") : `Server error (${response.status})`;
+        throw new Error(msg);
       }
       return payload;
     } catch (error) {

@@ -8,7 +8,8 @@ const cvFileSchema = new mongoose.Schema(
     originalName: { type: String, required: true },
     mimeType: { type: String, required: true },
     size: { type: Number, required: true },
-    path: { type: String, required: true },
+    path: { type: String, default: '' },
+    data: { type: Buffer },
     uploadedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }

@@ -13,21 +13,11 @@ const User = require('../models/User');
 const CvFile = require('../models/CvFile');
 const { extractTextFromBuffer, analyzeCvText, scoreJobAgainstCv } = require('../utils/cvParser');
 
-// ── CV upload directory ────────────────────────────────────────────────
-const CV_UPLOAD_DIR = path.join(__dirname, '..', 'uploads', 'cvs');
-if (!fs.existsSync(CV_UPLOAD_DIR)) fs.mkdirSync(CV_UPLOAD_DIR, { recursive: true });
-
+// ── CV upload: memory storage (read-only serverless filesystem safe) ─────
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, CV_UPLOAD_DIR),
-    filename: (_req, file, cb) => {
-      const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-      cb(null, file.fieldname + '-' + uniqueSuffix + '-' + file.originalname);
-    },
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
 });
-
 // GET available filter options
 router.get('/filters', async (req, res) => {
   try {
@@ -394,9 +384,13 @@ router.get('/', async (req, res) => {
 });
 
 // GET single job by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', async (req, res, next) => {
   try {
     const id = req.params.id;
+    // Reserved CV segments must not be treated as job ids — pass through
+    if (id === 'cv-profile' || id === 'matched' || id === 'cv-files') {
+      return next();
+    }
     if (!isMongoObjectId(id)) {
       return res.status(400).json({ message: 'Invalid job ID' });
     }
@@ -482,8 +476,7 @@ router.post('/cv-analyze', protect, upload.single('file'), async (req, res) => {
   }
 
   try {
-    const buffer = fs.readFileSync(file.path);
-    const text = await extractTextFromBuffer(buffer, file.mimetype, file.originalname);
+    const text = await extractTextFromBuffer(file.buffer, file.mimetype, file.originalname);
     if (!text || !text.trim()) {
       return res.status(400).json({ message: 'Could not extract text from your CV. Is it a text-based PDF or DOCX?' });
     }
@@ -511,15 +504,16 @@ router.post('/cv-analyze', protect, upload.single('file'), async (req, res) => {
         console.warn('cvProfile save warning:', err.message);
       }
 
-      // Owner-only CV file record for admin download
+      // Owner-only CV file record for admin download (buffer stored in DB; disk not writable on serverless)
       try {
         await CvFile.create({
           userId: String(req.user.id),
-          filename: file.filename,
+          filename: file.originalname,
           originalName: file.originalname,
           mimeType: file.mimetype,
           size: file.size,
-          path: file.path,
+          path: '',
+          data: file.buffer,
         });
       } catch (err) {
         console.warn('CvFile record warning:', err.message);
@@ -616,10 +610,12 @@ router.get('/cv-files/:id', protect, ownerOnly, async (req, res) => {
       return res.status(400).json({ message: 'Invalid CV file id' });
     }
     const rec = await CvFile.findById(req.params.id).lean();
-    if (!rec || !fs.existsSync(rec.path)) {
+    if (!rec || !rec.data) {
       return res.status(404).json({ message: 'CV file not found on server storage' });
     }
-    res.download(rec.path, rec.originalName);
+    res.setHeader('Content-Type', rec.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${rec.originalName}"`);
+    return res.send(rec.data);
   } catch (err) {
     res.status(500).json({ message: 'Download failed', error: err.message });
   }
