@@ -43,7 +43,6 @@ export async function apiFetch(path, options = {}, meta = {}) {
     retries = 2,
     retryDelayMs = 600,
     requireAuth = false,
-    parseAs = "json",
     timeoutMs = 8000,
   } = meta;
 
