@@ -43,6 +43,34 @@ async function sendJobAlertEmail(email, name, jobs) {
   return true;
 }
 
+async function sendOwnerNotificationEmail(name, email, phone, message, formType, sourcePage) {
+  const transporter = getTransport();
+  if (!transporter) return false;
+  const safeMessage = String(message || "").slice(0, 500);
+  const html = `
+    <h2>New platform submission</h2>
+    <p><strong>Name:</strong> ${name || "—"}</p>
+    <p><strong>Email:</strong> ${email || "—"}</p>
+    <p><strong>Phone:</strong> ${phone || "—"}</p>
+    <p><strong>Form type:</strong> ${formType || "—"}</p>
+    <p><strong>Source page:</strong> ${sourcePage || "—"}</p>
+    <p><strong>Message:</strong> ${safeMessage === "" ? "(no message provided)" : safeMessage.replace(/\n/g, "<br>")}</p>
+    <p><small>Timestamp: ${new Date().toISOString()}</small></p>
+  `;
+  try {
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+      to: "syedimad348@gmail.com",
+      subject: `[LeadRadar] New ${formType || "form"} submission`,
+      html,
+    });
+    return true;
+  } catch (err) {
+    console.error("Owner notification email send failed:", err.message);
+    return false;
+  }
+}
+
 async function processEmailAlerts() {
   if (mongoose.connection.readyState !== 1) return;
   const users = await User.find({ emailAlertsEnabled: true }).limit(100).lean();
@@ -58,4 +86,4 @@ async function processEmailAlerts() {
   }
 }
 
-module.exports = { processEmailAlerts, sendJobAlertEmail };
+module.exports = { processEmailAlerts, sendJobAlertEmail, sendOwnerNotificationEmail };

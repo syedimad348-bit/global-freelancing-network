@@ -25,7 +25,7 @@ const path = require('path');
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 // Configuration
-const JOB_MAX_AGE_HOURS = 48; // Jobs older than 48 hours are removed
+const JOB_MAX_AGE_HOURS = 240; // 10 days — jobs older than this are removed
 const INTERVAL_HOURS = 6;     // Run every 6 hours in watch mode
 
 /**

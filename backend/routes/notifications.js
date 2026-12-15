@@ -1,0 +1,201 @@
+const express = require("express");
+const mongoose = require("mongoose");
+const { protect, ownerOnly } = require("../middleware/authMiddleware");
+const LeadSubmission = require("../models/LeadSubmission");
+const { sendOwnerNotificationEmail } = require("../services/alerts");
+const AppError = require("../utils/appError");
+
+const router = express.Router();
+
+// ── POST /api/notifications/submit ──────────────────────────────────────
+// Public endpoint — any form on the frontend can POST here.
+// Validation: name required, email format, phone optional international, message required + length limit, basic rate limiting per IP.
+// Stores one LeadSubmission record, emails the owner if SMTP is configured.
+
+// Simple in-memory rate limiter: { [ip]: count, lastReset }
+// In production, use Redis. This resets every 60s and allows 5 per IP per window.
+const rateLimitMap = {};
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const entry = rateLimitMap[ip];
+  if (!entry) {
+    rateLimitMap[ip] = { count: 1, resetAt: now + 60000 };
+    return { allowed: true, remaining: 4 };
+  }
+  if (now - entry.resetAt > 60000) {
+    entry.count = 1;
+    entry.resetAt = now + 60000;
+    return { allowed: true, remaining: 4 };
+  }
+  if (entry.count >= 5) return { allowed: false, remaining: 0, message: "Too many submissions. Please wait a moment." };
+  entry.count++;
+  return { allowed: true, remaining: 5 - entry.count };
+}
+
+// Validate email format
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+// Validate Pakistani/international phone (optional)
+function isValidPhone(phone) {
+  if (!phone) return true; // phone is optional
+  // Accept E.164 (+...) or local with 7-15 digits, commonly Pakistan: +92 xxx xxxxxxx or 0xx xxxxxxx
+  const cleaned = phone.replace(/\s+/g, "");
+  if (cleaned.startsWith("+")) {
+    return /^\+[1-9]\d{7,14}$/.test(cleaned);
+  }
+  // Local Pakistani: 0 followed by 10 digits total (e.g., 03001234567)
+  return /^0\d{9,14}$/.test(cleaned);
+}
+
+router.post("/submit", async (req, res) => {
+  try {
+    const { name, email, phone, message, formType, sourcePage, details, userId, userEmail } = req.body || {};
+    const clientIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "";
+
+    // Basic rate limit
+    const rate = checkRateLimit(clientIp);
+    if (!rate.allowed) {
+      return res.status(429).json({ error: rate.message || "Too many submissions. Please wait a moment." });
+    }
+
+    // Validate name
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: "Name is required." });
+    }
+
+    // Validate email format
+    if (!email || !isValidEmail(email)) {
+      return res.status(400).json({ error: "A valid email address is required." });
+    }
+
+    // Validate phone (optional but if provided must be valid)
+    if (phone && !isValidPhone(phone)) {
+      return res.status(400).json({ error: "Please enter a valid phone number with country code (e.g., +923001234567 or +1234567890)." });
+    }
+
+    // Validate message
+    if (!message || !String(message).trim()) {
+      return res.status(400).json({ error: "Message is required." });
+    }
+
+    // Validate formType
+    const allowedFormTypes = ["contact", "feedback", "callback", "newsletter", "support", "facebook", "whatsapp", "other"];
+    if (!formType || !allowedFormTypes.includes(formType)) {
+      return res.status(400).json({ error: "Invalid form type." });
+    }
+
+    // Build the record
+    const submission = new LeadSubmission({
+      name: String(name).trim(),
+      email: String(email).toLowerCase().trim(),
+      phone: phone ? String(phone).trim() : "",
+      message: String(message).trim(),
+      formType,
+      sourcePage: sourcePage || "unknown",
+      details: details || {},
+      userId: userId || "",
+      userEmail: userEmail || email,
+      ipAddress: String(clientIp).slice(0, 50),
+    });
+
+    await submission.save();
+
+    // Try to email the owner if SMTP is configured
+    try {
+      const mailSent = await sendOwnerNotificationEmail(name, email, phone, message, formType, sourcePage);
+      if (mailSent) console.log(`✅ Owner notification email sent for formType=${formType}, source=${sourcePage}`);
+    } catch (mailErr) {
+      console.warn("Owner notification email failed (non-fatal):", mailErr.message);
+    }
+
+    res.status(201).json({
+      success: true,
+      id: submission._id,
+      status: submission.status,
+      message: "Your submission was received successfully. We will review it and get back to you soon.",
+    });
+  } catch (err) {
+    console.error("Notification submission error:", err);
+    res.status(500).json({ error: "Failed to record your submission. Please try again." });
+  }
+});
+
+// ── GET /api/notifications ──────────────────────────────────────────────
+// ownerOnly — list all submissions with read/archive/delete
+
+router.get("/", protect, ownerOnly, async (req, res) => {
+  try {
+    const submissions = await LeadSubmission.find()
+      .sort({ status: 1, createdAt: -1 })
+      .lean();
+    res.json({ submissions, total: submissions.length, source: "database" });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to load submissions" });
+  }
+});
+
+// ── GET /api/notifications/count ────────────────────────────────────────
+// ownerOnly — unread count for badge
+
+router.get("/count", protect, ownerOnly, async (req, res) => {
+  try {
+    const count = await LeadSubmission.countDocuments({ status: "new" });
+    res.json({ newCount: count });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to load count" });
+  }
+});
+
+// ── PATCH /api/notifications/:id ────────────────────────────────────────
+// ownerOnly — mark as read or archive
+
+router.patch("/:id", protect, ownerOnly, async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!status || !["new", "read", "archived"].includes(status)) {
+      return res.status(400).json({ error: "Invalid status value." });
+    }
+    const updated = await LeadSubmission.findByIdAndUpdate(
+      req.params.id,
+      { status },
+      { new: true, runValidators: true }
+    );
+    if (!updated) {
+      return res.status(404).json({ error: "Submission not found." });
+    }
+    res.json({ ok: true, submission: updated });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to update submission status" });
+  }
+});
+
+// ── DELETE /api/notifications/:id ───────────────────────────────────────
+// ownerOnly — delete a submission
+
+router.delete("/:id", protect, ownerOnly, async (req, res) => {
+  try {
+    const deleted = await LeadSubmission.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: "Submission not found." });
+    }
+    res.json({ ok: true, message: "Submission deleted" });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to delete submission" });
+  }
+});
+
+// ── POST /api/notifications/mark-all-read ───────────────────────────────
+// ownerOnly — mark all new submissions as read
+
+router.post("/mark-all-read", protect, ownerOnly, async (req, res) => {
+  try {
+    await LeadSubmission.updateMany({ status: "new" }, { $set: { status: "read" } });
+    res.json({ ok: true, message: "All submissions marked as read." });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to mark submissions as read." });
+  }
+});
+
+module.exports = router;

@@ -1,27 +1,65 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { getAdminMetrics, blockUserLocal, unblockUserLocal } from '../../lib/admin';
 import { isOwner, OWNER_EMAIL } from '../../lib/tiers';
+
+const ADMIN_API_TOKEN_KEY = 'token';
+
+function getToken() {
+  try { return localStorage.getItem(ADMIN_API_TOKEN_KEY); } catch { return null; }
+}
+
+async function apiFetch(path, { method = 'GET', body } = {}) {
+  const token = getToken();
+  const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  const opts = { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) };
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`API ${path} failed (${res.status}): ${txt}`);
+  }
+  return res.json();
+}
+
+async function blockUsers(userIds) { return apiFetch('/api/admin/users/block', { method: 'POST', body: { userIds } }); }
+async function unblockUsers(userIds) { return apiFetch('/api/admin/users/unblock', { method: 'POST', body: { userIds } }); }
+async function deleteUsers(userIds) { return apiFetch('/api/admin/users/delete', { method: 'POST', body: { userIds } }); }
+async function removeAllUsers() { return apiFetch('/api/admin/users/remove-all', { method: 'POST', body: { confirm: 'REMOVE_ALL' } }); }
 
 export default function Admin({ user }) {
   const [m, setM] = useState(null);
+  const [tab, setTab] = useState('users');
   const [leads, setLeads] = useState([]);
   const [cvFiles, setCvFiles] = useState([]);
-  const [tab, setTab] = useState('users');
+  // Bulk management state
+  const [selectedIds, setSelectedIds] = useState(new Set());
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalAction, setModalAction] = useState(null); // 'block' | 'unblock' | 'delete' | 'removeAll'
+  const [modalTitle, setModalTitle] = useState('');
+  const [modalDesc, setModalDesc] = useState('');
+  const [modalBusy, setModalBusy] = useState(false);
+  const [modalTargetIds, setModalTargetIds] = useState(null);
 
   useEffect(() => {
     if (!isOwner(user)) return;
-    getAdminMetrics().then(setM);
-    const token = (() => { try { return localStorage.getItem('token'); } catch { return null; } })();
+    const token = getToken();
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
-    fetch('/api/features/leads', { headers })
-      .then((r) => (r.ok ? r.json() : { leads: [] }))
-      .then((data) => setLeads(data?.leads || []))
-      .catch(() => setLeads([]));
-    fetch('/api/jobs/cv-files', { headers })
-      .then((r) => (r.ok ? r.json() : { files: [] }))
-      .then((data) => setCvFiles(data?.files || []))
-      .catch(() => setCvFiles([]));
+
+    Promise.all([
+      apiFetch('/api/admin/users').then((d) => {
+        setM((prev) => ({
+          ...(prev || {}),
+          users: d.users || [],
+          totalUsers: d.totalUsers || (d.users || []).length,
+        }));
+      }).catch(() => {}),
+      fetch('/api/features/leads', { headers })
+        .then((r) => (r.ok ? r.json() : { leads: [] }))
+        .then((data) => setLeads(data?.leads || []))
+        .catch(() => setLeads([])),
+      fetch('/api/jobs/cv-files', { headers })
+        .then((r) => (r.ok ? r.json() : { files: [] }))
+        .then((data) => setCvFiles(data?.files || []))
+        .catch(() => setCvFiles([])),
+    ]);
   }, [user]);
 
   if (!isOwner(user)) {
@@ -35,7 +73,22 @@ export default function Admin({ user }) {
       </div>
     );
   }
-  if (!m) return <div className="card py-16 text-center text-ink-muted">Loading admin metrics…</div>;
+      if (!m) return <div className="card py-16 text-center text-ink-muted">Loading admin metrics…</div>;
+
+  const isOwnerEmail = (email) => email?.toLowerCase() === OWNER_EMAIL;
+  const users = (m.users || []).filter((u) => {
+    // Admin Users tab shows all users including owner but marks owner as protected
+    return true;
+  });
+
+  const selectedCount = selectedIds.size;
+  const hasSelection = selectedCount > 0;
+  const canBlock = hasSelection;
+  const canUnblock = hasSelection;
+  const canDelete = hasSelection && !Array.from(selectedIds).some((id) => {
+    const u = users.find((x) => x.id === id);
+    return u && isOwnerEmail(u.email);
+  });
 
   return (
     <div className="space-y-6">
@@ -50,63 +103,132 @@ export default function Admin({ user }) {
         </div>
       </div>
 
-      {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Kpi label="Total users"        value={m.totalUsers}         delta={`${m.activeUsers24h} active 24h`} tone="brand" />
-        <Kpi label="Pro / Premium"      value={m.proUsers}           delta={`${Math.round((m.proUsers / Math.max(1, m.totalUsers)) * 100)}% conversion`} tone="emerald" />
-        <Kpi label="Total applies"      value={m.totalApplies.toLocaleString()} delta="lifetime" tone="emerald" />
-        <Kpi label="Revenue (lifetime)" value={`$${m.totalRevenue}`} delta={`+$${m.last24Revenue} in 24h`} tone="amber" />
+        <Kpi label="Total users" value={m.totalUsers || users.length} delta={`${users.filter((u) => u.status !== 'blocked').length} active`} tone="brand" />
+        <Kpi label="Pro / Premium" value={users.filter((u) => u.plan === 'pro' || u.plan === 'premium').length} tone="emerald" />
+        <Kpi label="Blocked" value={users.filter((u) => u.blocked).length} tone="rose" />
+        <Kpi label="Applications" value={m.totalApplies || users.reduce((s, u) => s + (u.savedJobsCount || 0), 0).toLocaleString()} delta="lifetime" tone="amber" />
       </div>
 
-      {/* Trending */}
-      <div className="card">
-        <p className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">What's trending</p>
-        <h3 className="text-lg font-black text-ink">Most-used sections (last 30 days)</h3>
-        <div className="mt-5 space-y-3">
-          {m.trending.map((t, i) => {
-            const max = Math.max(...m.trending.map((x) => x.count));
-            const pct = Math.round((t.count / max) * 100);
-            return (
-              <div key={t.section}>
-                <div className="flex justify-between text-xs font-semibold text-ink mb-1">
-                  <span>#{i + 1} {t.section}</span>
-                  <span className="text-ink-muted">{t.count.toLocaleString()} events</span>
-                </div>
-                <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
-                  <motion.div initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.6 }} className="h-full rounded-full bg-brand-gradient" />
-                </div>
-              </div>
-            );
-          })}
+      <div className="flex gap-2 flex-wrap items-center">
+        <Tab active={tab === 'users'} onClick={() => { setTab('users'); setSelectedIds(new Set()); }}>Users ({users.length})</Tab>
+        <Tab active={tab === 'cvs'} onClick={() => { setTab('cvs'); setSelectedIds(new Set()); }}>CVs ({cvFiles.length})</Tab>
+        <Tab active={tab === 'requests'} onClick={() => { setTab('requests'); setSelectedIds(new Set()); }}>Requests ({leads.length})</Tab>
+      </div>
+
+      {/* Users tab: bulk management */}
+      {tab === 'users' && (
+        <div className="card overflow-x-auto">
+          <div className="p-4 border-b border-line bg-white/5 flex flex-wrap items-center gap-2 mb-4">
+            <span className="text-[10px] uppercase font-bold text-ink-subtle">Selected: {selectedCount}</span>
+            {hasSelection && (
+              <>
+                <button onClick={() => openModal('block')} disabled={!canBlock || modalBusy} className="px-2 py-1 rounded bg-rose-500/10 border border-rose-400/30 text-xs text-rose-400 font-bold hover:bg-rose-500/20">Block</button>
+                <button onClick={() => openModal('unblock')} disabled={!canUnblock || modalBusy} className="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-400/30 text-xs text-emerald-400 font-bold hover:bg-emerald-500/20">Unblock</button>
+                <button onClick={() => openModal('delete')} disabled={!canDelete || modalBusy} className="px-2 py-1 rounded bg-rose-600/20 border border-rose-500/40 text-xs text-rose-400 font-bold hover:bg-rose-600/30">Delete</button>
+                <button onClick={() => openModal('removeAll')} className="px-2 py-1 rounded bg-rose-800/10 border border-rose-600/30 text-xs text-rose-400 font-bold hover:bg-rose-800/20">Remove all users</button>
+              </>
+            )}
+            <button onClick={() => setSelectedIds(new Set())} className="text-[10px] text-ink-muted hover:text-ink underline">Clear selection</button>
+          </div>
+
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[10px] uppercase tracking-wider text-ink-subtle font-semibold border-b border-line">
+                <th className="text-left py-2 px-2 w-6"><input type="checkbox" checked={hasSelection && selectedCount === users.length} onChange={(e) => {
+                  if (e.target.checked) setSelectedIds(new Set(users.map((u) => u.id)));
+                  else setSelectedIds(new Set());
+                }} /></th>
+                <th className="text-left py-2 px-2">Uploaded By</th>
+                <th className="text-left py-2 px-2">Email</th>
+                <th className="text-left py-2 px-2">Provider</th>
+                <th className="text-left py-2 px-2">Registered</th>
+                <th className="text-left py-2 px-2">Last login</th>
+                <th className="text-left py-2 px-2">CV</th>
+                <th className="text-left py-2 px-2">Saved jobs</th>
+                <th className="text-left py-2 px-2">Plan</th>
+                <th className="text-left py-2 px-2">Status</th>
+                <th className="text-right py-2 px-2">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => {
+                const sel = selectedIds.has(u.id);
+                const owner = isOwnerEmail(u.email);
+                return (
+                  <tr key={u.id} className={`border-b border-line/60 last:border-0 hover:bg-white/[0.02] ${sel ? 'bg-brand-500/10' : ''}`}>
+                    <td className="py-2 px-2">
+                      <input type="checkbox" checked={sel || owner} disabled={owner} onChange={(e) => {
+                        if (owner) return;
+                        const next = new Set(selectedIds);
+                        if (e.target.checked) next.add(u.id); else next.delete(u.id);
+                        setSelectedIds(next);
+                      }} />
+                    </td>
+                    <td className="py-2 px-2 text-ink font-medium">{u.name}</td>
+                    <td className="py-2 px-2 text-ink-muted">{u.email}</td>
+                    <td className="py-2 px-2 text-xs text-ink-muted">{u.provider || 'local'}</td>
+                    <td className="py-2 px-2 text-xs text-ink-muted">{u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—'}</td>
+                    <td className="py-2 px-2 text-xs text-ink-muted">{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString() : '—'}</td>
+                    <td className="py-2 px-2 text-xs font-bold">{u.cvUploaded ? 'Yes' : 'No'}</td>
+                    <td className="py-2 px-2 text-xs text-ink-muted">{u.savedJobsCount || 0}</td>
+                    <td className="py-2 px-2 text-xs"><Badge tone={u.plan === 'premium' ? 'emerald' : u.plan === 'pro' ? 'brand' : 'slate'}>{u.plan}</Badge></td>
+                    <td className="py-2 px-2 text-xs">
+                      <Badge tone={owner ? 'slate' : (u.blocked ? 'rose' : 'emerald')}>{owner ? 'Owner' : (u.blocked ? 'Blocked' : 'Active')}</Badge>
+                    </td>
+                    <td className="py-2 px-2 text-right">
+                      <div className="flex gap-1 justify-end">
+                        {!owner && (
+                          <button
+                            onClick={() => openModal(u.blocked ? 'unblock' : 'block', u)}
+                            disabled={modalBusy}
+                            className={['text-xs font-bold px-2 py-1 rounded border transition-colors', u.blocked ? 'border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/15' : 'border-rose-400/40 text-rose-300 hover:bg-rose-500/15'].join(' ')}
+                          >
+                            {u.blocked ? 'Unblock' : 'Block'}
+                          </button>
+                        )}
+                        {!owner && (
+                          <button
+                            onClick={() => openModal('delete', u)}
+                            disabled={modalBusy}
+                            className="text-xs font-bold text-rose-400 hover:text-rose-200 underline px-2 py-1"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {users.length === 0 && (
+                <tr><td colSpan="11" className="py-6 text-center text-ink-muted text-sm">No users found.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
-      </div>
+      )}
 
-      {/* Tabs */}
-      <div className="flex gap-2 flex-wrap">
-        <Tab active={tab === 'users'} onClick={() => setTab('users')}>Users ({m?.totalUsers || 0})</Tab>
-        <Tab active={tab === 'payments'} onClick={() => setTab('payments')}>Payments ({m?.payments.length || 0})</Tab>
-        <Tab active={tab === 'requests'} onClick={() => setTab('requests')}>Requests ({leads.length})</Tab>
-        <Tab active={tab === 'cvs'} onClick={() => setTab('cvs')}>CVs ({cvFiles.length})</Tab>
-      </div>
-
+      {/* CVs tab */}
       {tab === 'cvs' && (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-[10px] uppercase tracking-wider text-ink-subtle font-semibold border-b border-line">
-                <th className="text-left py-2 px-2">User</th>
+                <th className="text-left py-2 px-2">Uploaded By</th>
                 <th className="text-left py-2 px-2">Email</th>
                 <th className="text-left py-2 px-2">File Name</th>
                 <th className="text-left py-2 px-2">Size</th>
                 <th className="text-left py-2 px-2">Uploaded At</th>
                 <th className="text-left py-2 px-2">Download</th>
+                <th className="text-right py-2 px-2">Actions</th>
               </tr>
             </thead>
             <tbody>
               {cvFiles.map((f) => (
                 <tr key={f._id} className="border-b border-line/60 last:border-0">
-                  <td className="py-2 px-2 text-ink font-medium">{f.userId}</td>
-                  <td className="py-2 px-2 text-ink-muted">{f.ownerEmail || '—'}</td>
+                  <td className="py-2 px-2 text-ink font-medium">{f.uploaderName || 'Unknown'}</td>
+                  <td className="py-2 px-2 text-ink-muted">{f.uploaderEmail || '—'}</td>
                   <td className="py-2 px-2 text-ink">{f.originalName || f.filename}</td>
                   <td className="py-2 px-2 text-ink-muted">{(f.size / 1024).toFixed(1)} KB</td>
                   <td className="py-2 px-2 text-ink-muted">{new Date(f.uploadedAt || f.createdAt).toLocaleDateString()}</td>
@@ -120,150 +242,169 @@ export default function Admin({ user }) {
                       Download
                     </a>
                   </td>
+                  <td className="py-2 px-2 text-right">
+                    <button
+                      onClick={() => {
+                        if (!window.confirm('Delete this CV file?')) return;
+                        const token = localStorage.getItem('token');
+                        fetch(`/api/jobs/cv-files/${f._id}`, {
+                          method: 'DELETE',
+                          headers: token ? { Authorization: `Bearer ${token}` } : {},
+                        }).then((r) => {
+                          if (r.ok) setCvFiles(cvFiles.filter((x) => x._id !== f._id));
+                        });
+                      }}
+                      className="text-xs font-bold text-rose-400 hover:text-rose-200 underline px-2 py-1"
+                    >
+                      Delete
+                    </button>
+                  </td>
                 </tr>
               ))}
               {cvFiles.length === 0 && (
-                <tr><td colSpan="6" className="py-6 text-center text-ink-muted text-sm">No CV files uploaded yet.</td></tr>
+                <tr><td colSpan="7" className="py-6 text-center text-ink-muted text-sm">No CV files uploaded yet.</td></tr>
               )}
             </tbody>
           </table>
         </div>
       )}
 
+      {/* Requests (leads) tab */}
       {tab === 'requests' && (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="text-[10px] uppercase tracking-wider text-ink-subtle font-semibold border-b border-line">
                 <th className="text-left py-2 px-2">Type</th>
-                <th className="text-left py-2 px-2">Niche / Section</th>
                 <th className="text-left py-2 px-2">Name</th>
                 <th className="text-left py-2 px-2">Email</th>
                 <th className="text-left py-2 px-2">Phone</th>
-                <th className="text-left py-2 px-2 text-[10px]">Notes</th>
-                <th className="text-left py-2 px-2 text-[10px] text-ink-muted">Submitted At</th>
+                <th className="text-left py-2 px-2">Submitted At</th>
                 <th className="text-left py-2 px-2">Status</th>
               </tr>
             </thead>
             <tbody>
               {leads.map((l) => (
                 <tr key={l.id} className="border-b border-line/60 last:border-0">
-                  <td className="py-2 px-2">
-                    <Badge tone={l.type === 'facebook' ? 'indigo' : l.type === 'tricks' ? 'emerald' : 'brand'}>
-                      {l.type.charAt(0).toUpperCase() + l.type.slice(1)}
-                    </Badge>
-                  </td>
-                  <td className="py-2 px-2 text-ink font-medium">{l.niche || l.toolName || '—'}</td>
+                  <td className="py-2 px-2"><Badge tone={l.type === 'facebook' ? 'indigo' : l.type === 'tricks' ? 'emerald' : 'brand'}>{l.type.charAt(0).toUpperCase() + l.type.slice(1)}</Badge></td>
                   <td className="py-2 px-2 text-ink">{l.name || 'Anonymous'}</td>
                   <td className="py-2 px-2 text-ink-muted">{l.email || '—'}</td>
                   <td className="py-2 px-2 text-ink">{l.phoneNumber || l.normalizedNumber || '—'}</td>
-                  <td className="py-2 px-2 text-[10px] text-ink-subtle line-clamp-1">{l.notes || '—'}</td>
                   <td className="py-2 px-2 text-[10px] text-ink-muted">{new Date(l.createdAt || l.submittedAt).toLocaleDateString()}</td>
                   <td className="py-2 px-2"><Badge tone={l.status === 'processed' ? 'emerald' : 'brand'}>{l.status}</Badge></td>
                 </tr>
               ))}
               {leads.length === 0 && (
-                <tr><td colSpan="8" className="py-6 text-center text-ink-muted text-sm">No submissions yet.</td></tr>
+                <tr><td colSpan="6" className="py-6 text-center text-ink-muted text-sm">No submissions yet.</td></tr>
               )}
             </tbody>
           </table>
         </div>
       )}
 
-      {tab === 'users' && (
-        <div className="card overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-[10px] uppercase tracking-wider text-ink-subtle font-semibold border-b border-line">
-                <th className="text-left py-2 px-2">User</th>
-                <th className="text-left py-2 px-2">Plan</th>
-                <th className="text-left py-2 px-2">Country</th>
-                <th className="text-left py-2 px-2">Applies</th>
-                <th className="text-left py-2 px-2">Status</th>
-                <th className="text-right py-2 px-2">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {m.users.map((u) => (
-                <UserRow key={u.id} u={u} onChange={(updated) => setM({ ...m, users: m.users.map((x) => x.id === u.id ? { ...x, ...updated } : x) })} />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {tab === 'payments' && (
-        <div className="card overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-[10px] uppercase tracking-wider text-ink-subtle font-semibold border-b border-line">
-                <th className="text-left py-2 px-2">Date</th>
-                <th className="text-left py-2 px-2">User</th>
-                <th className="text-left py-2 px-2">Plan</th>
-                <th className="text-left py-2 px-2">Method</th>
-                <th className="text-right py-2 px-2">Amount</th>
-                <th className="text-right py-2 px-2">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {m.payments.map((p) => {
-                const u = m.users.find((x) => x.id === p.userId);
-                return (
-                  <tr key={p.id} className="border-b border-line/60 last:border-0">
-                    <td className="py-2 px-2 text-ink-muted">{new Date(p.ts).toLocaleDateString()}</td>
-                    <td className="py-2 px-2 text-ink font-semibold">{u?.name || p.userId}</td>
-                    <td className="py-2 px-2"><Badge tone={p.plan === 'premium' ? 'emerald' : 'brand'}>{p.plan}</Badge></td>
-                    <td className="py-2 px-2 text-ink">{p.method}</td>
-                    <td className="py-2 px-2 text-right font-bold text-ink">${p.amount}</td>
-                    <td className="py-2 px-2 text-right"><Badge tone="emerald">{p.status}</Badge></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      {/* Confirmation Modal */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={(e) => { if (e.target === e.currentTarget) setModalOpen(false); }}>
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={(e) => e.stopPropagation()} />
+          <div className="card max-w-md mx-auto p-6 relative z-10 shadow-2xl border border-brand-500/40">
+            <h3 className="text-lg font-black text-ink mb-2">{modalTitle}</h3>
+            <p className="text-sm text-ink-muted mb-6">{modalDesc}</p>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-lg border border-line text-ink-muted hover:bg-white/10">Cancel</button>
+              <button
+                onClick={executeModalAction}
+                disabled={modalBusy}
+                className="px-4 py-2 rounded-lg bg-rose-600 text-white font-bold hover:bg-rose-700 disabled:opacity-50"
+              >
+                {modalBusy ? 'Processing…' : 'Confirm'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
-}
 
-function UserRow({ u, onChange }) {
-  const [busy, setBusy] = useState(false);
-  const toggle = async () => {
-    setBusy(true);
-    if (u.status === 'blocked') await unblockUserLocal(u.id);
-    else await blockUserLocal(u.id);
-    onChange({ status: u.status === 'blocked' ? 'active' : 'blocked' });
-    setBusy(false);
-  };
-  return (
-    <tr className="border-b border-line/60 last:border-0 hover:bg-white/[0.02]">
-      <td className="py-2 px-2">
-        <p className="text-ink font-semibold">{u.name}</p>
-        <p className="text-[11px] text-ink-subtle">{u.email}</p>
-      </td>
-      <td className="py-2 px-2"><Badge tone={u.plan === 'premium' ? 'emerald' : u.plan === 'pro' ? 'brand' : 'slate'}>{u.plan}</Badge></td>
-      <td className="py-2 px-2 text-ink-muted">{u.country}</td>
-      <td className="py-2 px-2 text-ink font-bold">{u.applies}</td>
-      <td className="py-2 px-2"><Badge tone={u.status === 'blocked' ? 'rose' : 'emerald'}>{u.status}</Badge></td>
-      <td className="py-2 px-2 text-right">
-        <button onClick={toggle} disabled={busy} className={['text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors', u.status === 'blocked' ? 'border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/15' : 'border-rose-400/40 text-rose-300 hover:bg-rose-500/15'].join(' ')}>
-          {busy ? '…' : u.status === 'blocked' ? 'Unblock' : 'Block'}
-        </button>
-      </td>
-    </tr>
-  );
+  // --- handlers ---
+  function openModal(action, singleUser) {
+    if (action === 'removeAll') {
+      setModalTitle('Remove all users');
+      setModalDesc('This will permanently delete ALL users except the owner account. This cannot be undone.');
+      setModalAction('removeAll');
+      setModalTargetIds(null);
+    } else if (singleUser) {
+      const verb = action === 'block' ? 'block' : (action === 'unblock' ? 'unblock' : 'delete');
+      setModalTitle(`${verb.charAt(0).toUpperCase() + verb.slice(1)} user`);
+      setModalDesc(`Are you sure you want to ${verb} "${singleUser.name} (${singleUser.email})"? This action cannot be undone.`);
+      setModalAction(action);
+      setModalTargetIds([singleUser.id]);
+    } else {
+      const ids = Array.from(selectedIds);
+      const ownerFiltered = ids.filter((id) => {
+        const u = users.find((x) => x.id === id);
+        return u && !isOwnerEmail(u.email);
+      });
+      if (!ownerFiltered.length) return;
+      const verb = action === 'block' ? 'block' : (action === 'unblock' ? 'unblock' : 'delete');
+      setModalTitle(`${verb.charAt(0).toUpperCase() + verb.slice(1)} ${ownerFiltered.length} user(s)`);
+      setModalDesc(`Are you sure you want to ${verb} ${ownerFiltered.length} selected user(s)? This action cannot be undone.`);
+      setModalAction(action);
+      setModalTargetIds(ownerFiltered);
+    }
+    setModalOpen(true);
+  }
+
+  async function executeModalAction() {
+    setModalBusy(true);
+    try {
+      if (modalAction === 'removeAll') {
+        await removeAllUsers();
+        setM((m) => ({ ...(m || {}), users: [], totalUsers: 0 }));
+        setSelectedIds(new Set());
+        setModalOpen(false);
+      } else if (modalAction === 'block') {
+        const targetIds = modalTargetIds || [];
+        await blockUsers(targetIds);
+        setM((m) => {
+          const base = m || { users: [], totalUsers: 0 };
+          return { ...base, users: (base.users || []).map((u) => (targetIds.includes(u.id) ? { ...u, blocked: true } : u)) };
+        });
+        setSelectedIds(new Set(targetIds));
+        setModalOpen(false);
+      } else if (modalAction === 'unblock') {
+        const targetIds = modalTargetIds || [];
+        await unblockUsers(targetIds);
+        setM((m) => {
+          const base = m || { users: [], totalUsers: 0 };
+          return { ...base, users: (base.users || []).map((u) => (targetIds.includes(u.id) ? { ...u, blocked: false } : u)) };
+        });
+        setSelectedIds(new Set(targetIds));
+        setModalOpen(false);
+      } else if (modalAction === 'delete') {
+        const targetIds = modalTargetIds || [];
+        await deleteUsers(targetIds);
+        setM((m) => {
+          const base = m || { users: [], totalUsers: 0 };
+          return { ...base, users: (base.users || []).filter((u) => !targetIds.includes(u.id)) };
+        });
+        setSelectedIds(new Set());
+        setModalOpen(false);
+      }
+    } catch (err) {
+      alert(`Action failed: ${err.message}`);
+    } finally {
+      setModalBusy(false);
+    }
+  }
 }
 
 function Kpi({ label, value, delta, tone }) {
-  const dot = { brand:'bg-brand-500', emerald:'bg-emerald-500', amber:'bg-amber-500' }[tone] || 'bg-brand-500';
+  const dot = { brand:'bg-brand-500', emerald:'bg-emerald-500', amber:'bg-amber-500', rose:'bg-rose-500' }[tone] || 'bg-brand-500';
   return (
     <div className="card">
       <p className="text-xs uppercase tracking-wider font-semibold text-ink-subtle">{label}</p>
       <p className="mt-2 text-2xl font-black text-ink">{value}</p>
-      <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-ink-muted">
-        <span className={['w-1.5 h-1.5 rounded-full', dot].join(' ')} /> {delta}
-      </p>
+      {delta && <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-ink-muted"><span className={['w-1.5 h-1.5 rounded-full', dot].join(' ')} /> {delta}</p>}
     </div>
   );
 }

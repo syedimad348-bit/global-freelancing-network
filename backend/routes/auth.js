@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const crypto = require("crypto");
+const { OAuth2Client } = require("google-auth-library");
 const nodemailer = require("nodemailer");
 const User = require("../models/User");
 const { protect } = require("../middleware/authMiddleware");
@@ -11,10 +12,13 @@ const AppError = require("../utils/appError");
 const { createAccessToken, createRefreshToken, hashToken } = require("../utils/tokens");
 const { jwtRefreshSecret } = require("../config/secrets");
 const { recordRegisteredUser } = require("../services/userRegistryExport");
+const { createRateLimiter } = require("../middleware/rateLimit");
 
 const router = express.Router();
 const INTERESTS = ["Video Editing", "Python", "AI", "Marketing", "Health", "Graphics"];
 const volatileUsers = new Map();
+
+const sensitiveRateLimit = createRateLimiter({ windowMs: 60000, max: 30, message: "Too many auth attempts. Please wait a moment." });
 
 function setRefreshCookie(res, refreshToken) {
   res.cookie("refreshToken", refreshToken, {
@@ -32,6 +36,10 @@ function sanitizeUser(user) {
     email: user.email,
     plan: user.plan,
     interests: user.interests || [],
+    provider: user.provider || "local",
+    avatar: user.avatar || "",
+    createdAt: user.createdAt,
+    blocked: !!user.blocked,
   };
 }
 
@@ -67,7 +75,7 @@ async function sendMagicLinkEmail({ to, name, link }) {
 }
 
 async function issueSession(user, res) {
-  const accessToken = createAccessToken(user._id.toString(), user.email);
+  const accessToken = createAccessToken(user._id.toString(), user.email, { tokenVersion: user.tokenVersion || 0 });
   const refreshToken = createRefreshToken(user._id.toString());
   user.refreshTokenHash = hashToken(refreshToken);
   await user.save();
@@ -79,7 +87,7 @@ router.get("/onboarding-options", (_req, res) => {
   res.json({ interests: INTERESTS });
 });
 
-router.post("/register", asyncHandler(async (req, res) => {
+router.post("/register", sensitiveRateLimit, asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
   if (!name || !email || !password) {
     throw new AppError("Please fill all fields", 400, "VALIDATION_ERROR");
@@ -125,7 +133,7 @@ router.post("/register", asyncHandler(async (req, res) => {
   res.status(201).json(session);
 }));
 
-router.post("/request-login-link", asyncHandler(async (req, res) => {
+router.post("/request-login-link", sensitiveRateLimit, asyncHandler(async (req, res) => {
   if (mongoose.connection.readyState !== 1) {
     throw new AppError("Magic link requires database connection.", 503, "DB_REQUIRED");
   }
@@ -150,7 +158,7 @@ router.post("/request-login-link", asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.post("/magic-login", asyncHandler(async (req, res) => {
+router.post("/magic-login", sensitiveRateLimit, asyncHandler(async (req, res) => {
   if (mongoose.connection.readyState !== 1) {
     throw new AppError("Magic link requires database connection.", 503, "DB_REQUIRED");
   }
@@ -168,7 +176,7 @@ router.post("/magic-login", asyncHandler(async (req, res) => {
   res.json(session);
 }));
 
-router.post("/login", asyncHandler(async (req, res) => {
+router.post("/login", sensitiveRateLimit, asyncHandler(async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) {
     throw new AppError("Email and password are required", 400, "VALIDATION_ERROR");
@@ -194,11 +202,16 @@ router.post("/login", asyncHandler(async (req, res) => {
     throw new AppError("Invalid email or password", 401, "INVALID_CREDENTIALS");
   }
 
+  if (user.blocked) {
+    throw new AppError("Your account has been blocked. Please contact support.", 403, "ACCOUNT_BLOCKED");
+  }
+
   const match = await bcrypt.compare(password, user.password);
   if (!match) {
     throw new AppError("Invalid email or password", 401, "INVALID_CREDENTIALS");
   }
 
+  user.lastLoginAt = new Date();
   const session = await issueSession(user, res);
   res.json(session);
 }));
@@ -269,6 +282,59 @@ router.get("/me", protect, asyncHandler(async (req, res) => {
   const user = await User.findById(req.user.id).select("-password -refreshTokenHash");
   if (!user) throw new AppError("User not found", 404, "USER_NOT_FOUND");
   res.json(user);
+}));
+
+// ── Google sign-in ──────────────────────────────────────────────────────
+// POST /api/auth/google with { credential: <Google ID token> }.
+// Verifies the ID token server-side (audience = GOOGLE_CLIENT_ID), then
+// upserts the user by verified email and issues the same session flow.
+router.post("/google", asyncHandler(async (req, res) => {
+  if (!process.env.GOOGLE_CLIENT_ID) {
+    throw new AppError("Google sign-in is not configured on server.", 503, "GOOGLE_NOT_CONFIGURED");
+  }
+  const credential = req.body?.credential;
+  if (!credential || typeof credential !== "string") {
+    throw new AppError("Google credential (ID token) is required", 400, "VALIDATION_ERROR");
+  }
+  let payload;
+  try {
+    const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+    const ticket = await client.verifyIdToken({
+      idToken: credential,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+    payload = ticket.getPayload();
+  } catch (_err) {
+    throw new AppError("Invalid Google credential", 401, "INVALID_GOOGLE_CREDENTIAL");
+  }
+  const email = String(payload.email || "").toLowerCase();
+  if (!email) {
+    throw new AppError("Google account did not provide an email", 400, "VALIDATION_ERROR");
+  }
+  if (mongoose.connection.readyState !== 1) {
+    throw new AppError("Google sign-in requires database connection.", 503, "DB_REQUIRED");
+  }
+  let user = await User.findOne({ email });
+  if (!user) {
+    const randomPassword = crypto.randomBytes(24).toString("hex");
+    user = await User.create({
+      name: payload.name || email.split("@")[0],
+      email,
+      password: await bcrypt.hash(randomPassword, 12),
+      provider: "google",
+      providerId: payload.sub ? String(payload.sub) : undefined,
+    });
+  } else if (!user.provider || user.provider !== "google") {
+    user.provider = "google";
+    if (payload.sub) user.providerId = String(payload.sub);
+    await user.save();
+  }
+  if (user.blocked) {
+    throw new AppError("Your account has been blocked. Please contact support.", 403, "ACCOUNT_BLOCKED");
+  }
+  user.lastLoginAt = new Date();
+  const session = await issueSession(user, res);
+  res.json(session);
 }));
 
 module.exports = router;

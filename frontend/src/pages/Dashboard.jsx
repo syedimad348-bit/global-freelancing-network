@@ -46,8 +46,9 @@ import Profile from './sections/Profile';
 import Sources from './sections/Sources';
 import Pro from './sections/Pro';
 import Admin from './sections/Admin';
+import ContactUs from './sections/ContactUs';
 import WhatsAppRequestModal from '../components/WhatsAppRequestModal';
-import { isOwner, getTier } from '../lib/tiers';
+import { isOwner, getTier, OWNER_EMAIL } from '../lib/tiers';
 import { trackApply } from '../lib/usage';
 import { TRICKS_CATALOGUE } from '../lib/tricksData';
 
@@ -61,6 +62,7 @@ const BASE_NAV = [
   { id: 'insights',  label: 'My Insights',     icon: BarChart3 },
   { id: 'sources',   label: 'Job Sources',     icon: Globe, badge: { tone: 'emerald', text: 'Health' } },
   { id: 'profile',   label: 'My Profile',      icon: User },
+  { id: 'contact',   label: 'Contact Us',      icon: MessageSquare },
   { id: 'pro',       label: 'Upgrade to Pro',  icon: Zap, badge: { tone: 'amber', text: 'Pro' } },
 ];
 
@@ -74,6 +76,9 @@ export default function Dashboard() {
   const [notifications, setNotifications] = useState([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationSeenCount, setNotificationSeenCount] = useState(0);
+  const [ownerSubmissions, setOwnerSubmissions] = useState([]);
+  const [ownerNewCount, setOwnerNewCount] = useState(0);
+  const [ownerNotifsOpen, setOwnerNotifsOpen] = useState(false);
 
   const navigate = useNavigate();
 
@@ -90,6 +95,34 @@ export default function Dashboard() {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     navigate('/login');
+  };
+
+  const toggleOwnerNotifs = () => setOwnerNotifsOpen((v) => !v);
+  const closeOwnerNotifs = () => setOwnerNotifsOpen(false);
+
+  const markAllRead = async () => {
+    try {
+      await apiFetch('/api/notifications/mark-all-read', { method: 'POST' });
+      setOwnerSubmissions(ownerSubmissions.map((s) => ({ ...s, status: 'read' })));
+      setOwnerNewCount(0);
+    } catch (_e) {}
+  };
+
+  const deleteSubmission = async (id) => {
+    try {
+      await apiFetch(`/api/notifications/${id}`, { method: 'DELETE' });
+      setOwnerSubmissions(ownerSubmissions.filter((s) => String(s._id) !== String(id)));
+      const newCount = ownerSubmissions.filter((s) => s.status === 'new' && String(s._id) !== String(id)).length;
+      setOwnerNewCount(newCount);
+    } catch (_e) {}
+  };
+
+  const toggleStatus = async (id, nextStatus) => {
+    try {
+      await apiFetch(`/api/notifications/${id}`, { method: 'PATCH', body: JSON.stringify({ status: nextStatus }) });
+      setOwnerSubmissions(ownerSubmissions.map((s) => (String(s._id) === String(id) ? { ...s, status: nextStatus } : s)));
+      setOwnerNewCount(ownerSubmissions.filter((s) => s.status === 'new' && String(s._id) !== String(id)).length);
+    } catch (_e) {}
   };
 
   const navItems = useMemo(() => {
@@ -131,6 +164,21 @@ export default function Dashboard() {
     const id = setInterval(loadNotifications, 60 * 1000); // refresh every 60s
     return () => clearInterval(id);
   }, [loadNotifications]);
+
+  useEffect(() => {
+    if (user?.email?.toLowerCase() !== OWNER_EMAIL) return;
+    apiFetch('/api/notifications/count').then((d) => setOwnerNewCount(d?.newCount || 0)).catch(() => {});
+    apiFetch('/api/notifications').then((d) => setOwnerSubmissions(d?.submissions || [])).catch(() => {});
+    const id = setInterval(async () => {
+      try {
+        const countRes = await apiFetch('/api/notifications/count');
+        setOwnerNewCount(countRes?.newCount || 0);
+        const listRes = await apiFetch('/api/notifications');
+        setOwnerSubmissions(listRes?.submissions || []);
+      } catch (_e) {}
+    }, 60000);
+    return () => clearInterval(id);
+  }, [user?.email]);
 
   const handleSearchSubmit = (e) => {
     e?.preventDefault();
@@ -378,6 +426,65 @@ className={[
               )}
             </div>
 
+            {user?.email?.toLowerCase() === OWNER_EMAIL && (
+              <div className="relative">
+                <button
+                  onClick={toggleOwnerNotifs}
+                  className="p-2 rounded-xl text-ink-muted hover:text-ink hover:bg-surface-subtle relative transition-colors"
+                  aria-label="Owner submissions"
+                >
+                  <Bell className="w-4 h-4 text-ink" />
+                  {ownerNewCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold grid place-items-center ring-2 ring-white">
+                      {ownerNewCount}
+                    </span>
+                  )}
+                </button>
+
+                {ownerNotifsOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={closeOwnerNotifs} />
+                    <motion.div
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="absolute right-0 top-12 w-80 max-h-[400px] overflow-y-auto bg-white rounded-2xl border border-line shadow-2xl z-50"
+                    >
+                      <div className="px-4 py-3 border-b border-line flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-black text-ink">Owner Submissions</h3>
+                        <button onClick={markAllRead} disabled={ownerSubmissions.length === 0 || !ownerSubmissions.some((s) => s.status === 'new')} className="text-xs font-bold text-emerald-600 hover:text-emerald-700">Mark all read</button>
+                      </div>
+                      <div className="p-2 space-y-1">
+                        {ownerSubmissions.length === 0 ? (
+                          <p className="text-xs text-ink-muted text-center py-8">No submissions yet.</p>
+                        ) : (
+                          ownerSubmissions.slice(0, 20).map((s) => (
+                            <div key={s._id} className="p-2.5 rounded-xl border border-line/50 flex items-start gap-2.5 bg-white/30">
+                              <span className={`w-8 h-8 rounded-lg grid place-items-center shrink-0 ${s.status === 'new' ? 'bg-rose-100 text-rose-700' : s.status === 'read' ? 'bg-emerald-100 text-emerald-700' : 'bg-line text-ink-muted'}`}>
+                                {s.status === 'new' ? '🔔' : s.status === 'read' ? '✓' : '📦'}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-xs font-bold text-ink truncate">{s.name || 'Unknown'}</span>
+                                <span className="block text-[10px] text-ink-muted truncate">{s.email || '—'} · {s.formType}</span>
+                                <span className="block text-[10px] text-ink-muted truncate">{s.message ? s.message.slice(0, 60) : '(no message)'}</span>
+                                <span className="block text-[9px] text-ink-subtle mt-0.5">{new Date(s.createdAt).toLocaleString()}</span>
+                              </span>
+                              <div className="ml-1 flex flex-col gap-0.5">
+                                <button onClick={() => toggleStatus(s._id, s.status === 'read' ? 'new' : 'read')} className="text-xs px-2 py-0.5 rounded text-ink hover:bg-surface-subtle">{s.status === 'read' ? 'Unread' : 'Read'}</button>
+                                <button onClick={() => deleteSubmission(s._id)} className="text-xs px-2 py-0.5 rounded text-rose-500 hover:bg-rose-50">Archive</button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                      <div className="px-4 py-2 border-t border-line">
+                        <button onClick={closeOwnerNotifs} className="w-full text-xs font-bold text-ink hover:bg-surface-subtle py-1 rounded-lg">Close</button>
+                      </div>
+                    </motion.div>
+                  </>
+                )}
+              </div>
+            )}
+
             <div
               onClick={() => setActive('profile')}
               className="flex items-center gap-2 pl-2 border-l border-line cursor-pointer hover:opacity-80 transition-opacity"
@@ -419,6 +526,7 @@ className={[
               {active === 'insights' && <MyInsights user={user} />}
               {active === 'sources' && <Sources />}
               {active === 'profile' && <Profile user={user} />}
+              {active === 'contact' && <ContactUs />}
               {active === 'pro' && <Pro user={user} />}
               {active === 'admin' && <Admin user={user} />}
             </motion.div>

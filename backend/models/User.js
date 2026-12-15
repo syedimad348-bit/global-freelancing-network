@@ -48,6 +48,13 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Auth provider tracking
+    provider: { type: String, default: "local" }, // "local" or "google"
+    providerId: { type: String }, // Google sub / provider-specific ID
+    // Token versioning for immediate invalidation on block/delete
+    tokenVersion: { type: Number, default: 0 },
+    // Account metadata
+    lastLoginAt: { type: Date },
     usage: {
       resumeAnalyses: { type: Number, default: 0 },
       aiFeatureCalls: { type: Number, default: 0 },
@@ -62,6 +69,7 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    blocked: { type: Boolean, default: false },
     cvProfile: {
       skills: [{ type: String, default: [] }],
       roles: [{ type: String, default: [] }],

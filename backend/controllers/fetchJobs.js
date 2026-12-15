@@ -10,7 +10,7 @@ const JSEARCH_MONTHLY_LIMIT = 185;
 // ── Job expiry + cleanup configuration ───────────────────────────────────────
 const JOB_MAX_AGE_HOURS = 240; // 10 days — jobs older than this are removed
 const JOB_FRESH_HOURS = 48;
-const SALVED_JOB_MAX_AGE_HOURS = 48;
+const SALVED_JOB_MAX_AGE_HOURS = 240; // 10 days — saved jobs older than this are removed
 
 // ── Remote/country/remote-type detection helpers ──────────────────────────────
 const PAKISTAN_CITIES = ["lahore", "karachi", "islamabad", "peshawar", "faisalabad", "rawalpindi", "multan", "guiadrak", "sialkot"];

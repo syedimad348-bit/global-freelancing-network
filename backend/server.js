@@ -77,6 +77,7 @@ app.use('/api/auth',     require('./routes/auth'));
 app.use('/api/ai',       require('./routes/ai'));
 app.use('/api/features', require('./routes/features'));
 app.use('/api/admin',    require('./routes/admin'));
+app.use('/api/notifications', require('./routes/notifications'));
 
 // ── Serve frontend in production ──────────────────────────────────────────────
 const fs = require('fs');

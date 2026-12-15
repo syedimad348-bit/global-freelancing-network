@@ -512,9 +512,25 @@ router.post('/cv-analyze', protect, upload.single('file'), async (req, res) => {
       }
 
       // Owner-only CV file record for admin download (buffer stored in DB; disk not writable on serverless)
+      // Stamp with the actual uploader identity from the authenticated user record
+      let uploaderEmail = req.user.email || '';
+      let uploaderName = '';
+      if (mongoose.connection.readyState === 1 && isMongoObjectId(req.user.id)) {
+        try {
+          const dbUser = await User.findById(req.user.id).select('name email');
+          if (dbUser) {
+            uploaderEmail = dbUser.email || '';
+            uploaderName = dbUser.name || '';
+          }
+        } catch (e) {
+          console.warn('CV user lookup warning:', e.message);
+        }
+      }
       try {
         await CvFile.create({
           userId: String(req.user.id),
+          uploaderEmail,
+          uploaderName,
           filename: file.originalname,
           originalName: file.originalname,
           mimeType: file.mimetype,
@@ -623,8 +639,27 @@ router.get('/cv-files/:id', protect, ownerOnly, async (req, res) => {
     res.setHeader('Content-Type', rec.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${rec.originalName}"`);
     return res.send(rec.data);
+} catch (err) {
+    return res.status(500).json({ message: 'Download failed', error: err.message });
+  }
+});
+
+// DELETE a CV file by id (owner-only)
+router.delete('/cv-files/:id', protect, ownerOnly, async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ message: 'Database offline. CV file delete unavailable.' });
+    }
+    if (!isMongoObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid CV file id' });
+    }
+    const deleted = await CvFile.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ message: 'CV file not found' });
+    }
+    res.json({ ok: true, message: 'CV file deleted' });
   } catch (err) {
-    res.status(500).json({ message: 'Download failed', error: err.message });
+    res.status(500).json({ message: 'Delete failed', error: err.message });
   }
 });
 

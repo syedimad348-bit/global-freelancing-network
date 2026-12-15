@@ -45,15 +45,21 @@ export default function WhatsAppRequestModal({ tool, isOpen, onClose, leadType =
     setLoading(true);
     try {
       const fullPhone = `${countryCode} ${phoneNumber.trim()}`;
-      const res = await apiFetch('/api/features/whatsapp-request', {
+      const res = await apiFetch('/api/notifications/submit', {
         method: 'POST',
         body: JSON.stringify({
-          toolId: tool.id,
-          toolName: tool.name,
-          phoneNumber: fullPhone,
-          countryCode,
-          notes,
-          leadType: tool.type || 'tricks',
+          name: '',
+          email: '',
+          phone: fullPhone,
+          message: notes || "",
+          formType: 'whatsapp',
+          sourcePage: 'WhatsAppModal',
+          details: {
+            toolName: tool.name,
+            toolId: tool.id,
+            countryCode,
+            leadType: tool.type || 'tricks',
+          },
         }),
       });
 

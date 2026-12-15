@@ -38,6 +38,41 @@ async function refreshSession() {
   return refreshingPromise;
 }
 
+export async function apiFetchFormData(path, formData, meta = {}) {
+  const { timeoutMs = 30000 } = meta;
+  let attempt = 0;
+  while (attempt < 2) {
+    attempt += 1;
+    const url = `${API_BASE_URL}${path}`;
+    const token = getAccessToken();
+    const controller = new AbortController();
+    const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "include",
+      signal: controller.signal,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    });
+    clearTimeout(timeoutHandle);
+    if (response.status === 401 && attempt === 1) {
+      await refreshSession();
+      continue;
+    }
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    const payload = isJson ? await response.json().catch(() => ({})) : await response.text().catch(() => '');
+    if (!response.ok) {
+      const msg = isJson ? (payload?.error?.message || payload?.message || payload?.error || "Request failed") : `Server error (${response.status})`;
+      throw new Error(typeof msg === 'string' ? msg : 'CV upload failed');
+    }
+    return payload;
+  }
+  throw new Error("Request failed after refresh");
+}
+
 export async function apiFetch(path, options = {}, meta = {}) {
   const {
     retries = 2,

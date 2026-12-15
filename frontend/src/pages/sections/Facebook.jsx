@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
+import { apiFetch } from '../../lib/api';
 import {
   Search,
   ThumbsUp,
@@ -186,17 +187,16 @@ function FacebookNicheModal({ niche, onClose, onSuccess }) {
     }
     setBusy(true);
     try {
-      const res = await fetch('/api/features/facebook-request', {
+      const res = await apiFetch('/api/notifications/submit', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
         body: JSON.stringify({
-          niche: niche.name,
-          nicheId: niche.id,
           name,
           email,
           phone,
-          notes,
+          message: notes,
+          formType: 'facebook',
+          sourcePage: 'FacebookSection',
+          details: { nicheName: niche.name, nicheId: niche.id },
         }),
       });
       const data = await res.json();

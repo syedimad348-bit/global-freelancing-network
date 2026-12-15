@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, apiFetchFormData } from '../../lib/api';
 import { trackApply, getAppliesLeft, consumeApply, fetchAppliesLeft, consumeApplyApi } from '../../lib/usage';
 
 const PAGE_SIZE = 24;
@@ -78,16 +78,9 @@ export default function JobHunter({ user }) {
     setCvUploading(true);
     setCvError(null);
     try {
-      const token = (() => { try { return localStorage.getItem('token'); } catch { return null; } })();
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch('/api/jobs/cv-analyze', {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: formData,
-      });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload?.message || payload?.error?.message || 'CV upload failed');
+      const payload = await apiFetchFormData('/api/jobs/cv-analyze', formData);
       setCvProfile(payload.analysis);
       setMatchedOnly(true);
       // Refresh job list (and re-score if matched mode follows)
