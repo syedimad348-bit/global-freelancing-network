@@ -5,7 +5,8 @@ const router = express.Router();
 const Payment = require("../models/Payment");
 const User = require("../models/User");
 const { protect, ownerOnly } = require("../middleware/authMiddleware");
-const { asyncHandler, AppError } = require("../middleware/errorHandler");
+const asyncHandler = require("../middleware/asyncHandler");
+const AppError = require("../utils/appError");
 const { createRateLimiter } = require("../middleware/rateLimit");
 
 // Payment price: PKR 1,500 (≈ $5) for Pro
