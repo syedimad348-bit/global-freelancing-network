@@ -1,18 +1,38 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { loadUsage, updateProfile, addSkill, removeSkill, addExperience, removeExperience } from '../../lib/usage';
+import { apiFetch } from '../../lib/api';
 import { getTier } from '../../lib/tiers';
 
 export default function Profile({ user }) {
   const [usage, setUsage] = useState(loadUsage());
+  const [account, setAccount] = useState(null);
+  const [accountError, setAccountError] = useState(null);
   const fileRef = useRef(null);
   const tier = getTier(user);
 
+  // Fetch the logged-in user's own account record from backend (per-account, not localStorage).
   useEffect(() => {
     const r = () => setUsage(loadUsage());
     window.addEventListener('usage-changed', r);
     return () => window.removeEventListener('usage-changed', r);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await apiFetch('/api/auth/me', {}, { retries: 1, requireAuth: true });
+        if (!cancelled) setAccount(data);
+      } catch (err) {
+        if (!cancelled) setAccountError(err?.message || 'Unable to load account details.');
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   const p = usage.profile;
 
@@ -29,6 +49,13 @@ export default function Profile({ user }) {
   const setField = (key) => (e) => updateProfile({ [key]: e.target.value });
   const setLink = (key) => (e) => updateProfile({ links: { ...p.links, [key]: e.target.value } });
 
+  const accountName = account?.name || p.name || user?.name || '';
+  const accountEmail = account?.email || user?.email || '';
+  const accountProvider = account?.provider || 'local';
+  const accountPlan = account?.plan || tier?.plan || 'free';
+  const accountJoined = account?.createdAt ? new Date(account.createdAt).toLocaleDateString() : '—';
+  const accountLastLogin = account?.lastLoginAt ? new Date(account.lastLoginAt).toLocaleDateString() : '—';
+
   const completeness = (() => {
     let n = 0; const checks = [p.dpUrl, p.headline, p.bio, p.location, p.skills.length > 0, p.experience.length > 0, p.links.portfolio || p.links.github || p.links.linkedin];
     checks.forEach((c) => { if (c) n++; });
@@ -37,6 +64,14 @@ export default function Profile({ user }) {
 
   return (
     <div className="space-y-6">
+      {/* Account status banner */}
+      {accountError && (
+        <div className="card p-4 rounded-xl border border-rose-200 bg-rose-50 text-sm text-rose-700 flex items-start gap-3">
+          <span className="mt-0.5">⚠</span>
+          <span>{accountError}</span>
+        </div>
+      )}
+
       {/* Cover + avatar header */}
       <div className="card-glow !p-0 overflow-hidden">
         <div className="relative h-44">
@@ -49,15 +84,15 @@ export default function Profile({ user }) {
             {p.dpUrl ? (
               <img src={p.dpUrl} alt="avatar" className="w-32 h-32 rounded-2xl object-cover border-4 border-surface shadow-glow" />
             ) : (
-              <div className="w-32 h-32 rounded-2xl bg-emerald-gradient text-white text-5xl font-black grid place-items-center border-4 border-surface shadow-glow">
-                {(p.name || user?.name || 'U')[0]}
+              <div className="w-32 h-32 rounded-2xl bg-emerald-gradient text-white text-5xl font-bold grid place-items-center border-4 border-surface shadow-glow">
+                {(accountName || 'U')[0]}
               </div>
             )}
             <button onClick={onPick} className="absolute -bottom-2 -right-2 h-9 w-9 rounded-full bg-emerald-500 text-white grid place-items-center font-bold shadow-glow border-4 border-surface" title="Upload photo">📷</button>
             <input ref={fileRef} type="file" accept="image/*" onChange={onFile} className="hidden" />
           </div>
           <div className="flex-1 min-w-0">
-            <h1 className="text-2xl md:text-3xl font-black text-ink truncate">{p.name || user?.name || 'Your Name'}</h1>
+            <h1 className="text-2xl md:text-3xl font-black text-ink truncate">{accountName || 'Your Name'}</h1>
             <p className="text-sm text-ink-muted">{p.headline || 'Add a professional headline →'}</p>
             <div className="mt-2 flex flex-wrap gap-2 text-xs">
               {p.location && <span className="chip glass text-ink-soft">📍 {p.location}</span>}
@@ -71,6 +106,37 @@ export default function Profile({ user }) {
             <div className="mt-2 h-2 rounded-full bg-white/10 overflow-hidden">
               <div className="h-full rounded-full bg-emerald-500" style={{ width: `${completeness}%` }} />
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Account record (per-user, from database) */}
+      <div className="card space-y-3">
+        <h3 className="text-lg font-black text-ink">Your Account</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+          <div className="rounded-xl border border-line p-3 bg-white/[0.02]">
+            <p className="text-[10px] uppercase font-bold tracking-wider text-ink-subtle">Name</p>
+            <p className="font-semibold text-ink">{accountName || '—'}</p>
+          </div>
+          <div className="rounded-xl border border-line p-3 bg-white/[0.02]">
+            <p className="text-[10px] uppercase font-bold tracking-wider text-ink-subtle">Email</p>
+            <p className="font-semibold text-ink font-mono">{accountEmail || '—'}</p>
+          </div>
+          <div className="rounded-xl border border-line p-3 bg-white/[0.02]">
+            <p className="text-[10px] uppercase font-bold tracking-wider text-ink-subtle">Plan</p>
+            <p className="font-semibold text-ink capitalize">{accountPlan}</p>
+          </div>
+          <div className="rounded-xl border border-line p-3 bg-white/[0.02]">
+            <p className="text-[10px] uppercase font-bold tracking-wider text-ink-subtle">Sign in with</p>
+            <p className="font-semibold text-ink capitalize">{accountProvider}</p>
+          </div>
+          <div className="rounded-xl border border-line p-3 bg-white/[0.02]">
+            <p className="text-[10px] uppercase font-bold tracking-wider text-ink-subtle">Member since</p>
+            <p className="font-semibold text-ink">{accountJoined}</p>
+          </div>
+          <div className="rounded-xl border border-line p-3 bg-white/[0.02]">
+            <p className="text-[10px] uppercase font-bold tracking-wider text-ink-subtle">Last login</p>
+            <p className="font-semibold text-ink">{accountLastLogin}</p>
           </div>
         </div>
       </div>
