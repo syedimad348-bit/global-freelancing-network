@@ -167,6 +167,7 @@ export default function Dashboard() {
 
   // Periodically refresh the current user's profile (plan) from the server
   // so a payment approval by the owner reflects without re-login.
+  /* eslint-disable react-hooks/exhaustive-deps */
   useEffect(() => {
     const refresh = async () => {
       try {
@@ -190,8 +191,10 @@ export default function Dashboard() {
     const id = setInterval(refresh, 45 * 1000);
     return () => clearInterval(id);
   }, [user?.email]);
+  /* eslint-enable react-hooks/exhaustive-deps */
 
   // Fetch the logged-in user's own notifications (plan upgrades, etc.)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     const loadMine = async () => {
       try {
@@ -226,6 +229,7 @@ export default function Dashboard() {
       } catch (_e) {}
     }, 60000);
     return () => clearInterval(id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.email]);
 
   const handleSearchSubmit = (e) => {
