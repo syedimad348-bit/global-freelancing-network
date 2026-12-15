@@ -24,7 +24,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://global-freelance-backend.fly.dev/api/$1"
+      "destination": "https://global-freelancing-network.fly.dev/api/$1"
     },
     {
       "source": "/(.*)",
