@@ -8,6 +8,8 @@ const { protect, ownerOnly } = require("../middleware/authMiddleware");
 const asyncHandler = require("../middleware/asyncHandler");
 const AppError = require("../utils/appError");
 const { createRateLimiter } = require("../middleware/rateLimit");
+const { sendOwnerNotificationEmail } = require("../services/alerts");
+const LeadSubmission = require("../models/LeadSubmission");
 
 // Payment price: PKR 1,500 (≈ $5) for Pro
 const PAYMENT_AMOUNT_PKR = 1500;
@@ -158,30 +160,70 @@ router.patch("/:id", protect, ownerOnly, asyncHandler(async (req, res) => {
 
   // When approved, upgrade the user's plan on their account record(s).
   if (status === "approved") {
+    const upgraded = [];
     try {
-      const upgraded = [];
       // 1) Upgrade the account that submitted the payment (payment.userId).
       const byId = await User.findById(payment.userId);
       if (byId) {
         byId.plan = payment.plan;
         await byId.save();
-        upgraded.push(String(byId._id));
+        upgraded.push({ _id: String(byId._id), email: byId.email, name: byId.name });
       }
       // 2) Also upgrade any account whose email matches the payment's userEmail
       //    (covers users who paid while logged into a different ObjectId).
       if (payment.userEmail && String(payment.userEmail).trim()) {
+        const normEmail = String(payment.userEmail).toLowerCase().trim();
         const byEmail = await User.findOne({
-          email: String(payment.userEmail).toLowerCase().trim(),
-          _id: { $nin: upgraded.map((u) => String(u)) },
+          email: normEmail,
+          _id: { $nin: upgraded.map((u) => String(u._id)) },
         });
         if (byEmail) {
           byEmail.plan = payment.plan;
           await byEmail.save();
-          upgraded.push(String(byEmail._id));
+          upgraded.push({ _id: String(byEmail._id), email: byEmail.email, name: byEmail.name });
         }
       }
     } catch (_e) {
       // Non-fatal: payment still marked approved even if plan sync failed.
+    }
+
+    // Notify each upgraded user via email (if SMTP configured) and create an in-app
+    // notification record so they can see the plan change on their dashboard.
+    for (const u of upgraded) {
+      try {
+        const transporter = (await import("nodemailer")).default;
+        const t = transporter.createTransport({
+          host: process.env.SMTP_HOST,
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: false,
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        });
+        if (t) {
+          await t.sendMail({
+            from: process.env.SMTP_FROM || process.env.SMTP_USER,
+            to: u.email,
+            subject: "Your Pro plan is now active",
+            html: `<h2>Hi ${u.name || "there"}</h2><p>Your payment was approved and your plan has been upgraded to <strong>${payment.plan}</strong>. Log in to your dashboard to enjoy Pro features.</p>`,
+          });
+        }
+      } catch (_e) {
+        // Email is non-fatal; the plan upgrade already succeeded.
+      }
+      try {
+        await LeadSubmission.create({
+          name: u.name || "Account",
+          email: u.email,
+          phone: "",
+          message: `Your account plan has been upgraded to ${payment.plan}. Transaction: ${payment.transactionId || "—"}.`,
+          formType: "payment_approved",
+          sourcePage: "admin payment approval",
+          userId: u._id,
+          userEmail: u.email,
+          status: "new",
+        });
+      } catch (_e) {
+        // Non-fatal.
+      }
     }
   }
 

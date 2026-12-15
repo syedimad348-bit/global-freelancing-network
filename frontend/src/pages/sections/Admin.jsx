@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { isOwner, OWNER_EMAIL } from '../../lib/tiers';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, apiFetchBlob } from '../../lib/api';
 
 export default function Admin({ user }) {
   const [m, setM] = useState(null);
@@ -120,6 +120,11 @@ export default function Admin({ user }) {
     try {
       await apiFetch(`/api/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
       setPayments((prev) => prev.map((p) => (String(p._id) === String(id) ? { ...p, status } : p)));
+      // Refresh user list so newly-upgraded plans show immediately
+      try {
+        const d = await apiFetch('/api/admin/users');
+        setM({ users: d.users || [], totalUsers: d.totalUsers || (d.users || []).length });
+      } catch (_e) {}
     } catch (err) {
       alert(`Failed to update payment: ${err.message}`);
     }
@@ -455,13 +460,7 @@ function ScreenshotThumb({ paymentId, screenshotName }) {
     let cancelled = false;
     (async () => {
       try {
-        const token = localStorage.getItem('token');
-        const res = await fetch(`/api/payments/${paymentId}/screenshot`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-          credentials: 'include',
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const blob = await res.blob();
+        const { blob } = await apiFetchBlob(`/api/payments/${paymentId}/screenshot`);
         if (cancelled) return;
         const objUrl = URL.createObjectURL(blob);
         objectUrlRef.current = objUrl;

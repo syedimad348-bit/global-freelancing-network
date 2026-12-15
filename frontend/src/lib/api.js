@@ -208,4 +208,67 @@ export async function registerRequest(form) {
   }
 }
 
+export async function apiFetchBlob(path, options = {}, meta = {}) {
+  const {
+    retries = 2,
+    retryDelayMs = 600,
+    timeoutMs = 8000,
+  } = meta;
+
+  let attempt = 0;
+  let lastError = null;
+
+  while (attempt <= retries) {
+    attempt += 1;
+    try {
+      const token = getAccessToken();
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+      const response = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        credentials: "include",
+        signal: controller.signal,
+        headers: {
+          ...(options.headers || {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      clearTimeout(timeoutHandle);
+
+      if (response.status === 401 && attempt < retries) {
+        try {
+          await refreshSession();
+        } catch (_refreshErr) {
+          // Session refresh failed — retry once with the original token
+        }
+        continue;
+      }
+
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`Server error (${response.status}): ${text}`);
+      }
+
+      return {
+        ok: true,
+        blob: await response.blob(),
+        headers: response.headers,
+      };
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        lastError = new Error("Server is taking too long to respond. Please try again.");
+      } else
+      if (error instanceof TypeError && /fetch/i.test(error.message || "")) {
+        lastError = new Error("Network issue: unable to reach server. Please try again.");
+      } else {
+        lastError = error;
+      }
+      if (attempt > retries) break;
+      await wait(retryDelayMs * attempt);
+    }
+  }
+
+  throw lastError || new Error("Blob request failed unexpectedly");
+}
+
 export { API_BASE_URL, setSession, refreshSession };

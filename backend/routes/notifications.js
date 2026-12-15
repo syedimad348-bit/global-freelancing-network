@@ -131,6 +131,21 @@ router.post("/submit", async (req, res) => {
   }
 });
 
+// ── GET /api/notifications/me ─────────────────────────────────────────────
+// Authenticated user — list their own notifications (e.g. plan upgrades).
+
+router.get("/me", protect, async (req, res) => {
+  try {
+    const me = await LeadSubmission.find({ userId: String(req.user.id) })
+      .sort({ status: 1, createdAt: -1 })
+      .lean();
+    const newCount = me.filter((n) => n.status === "new").length;
+    res.json({ notifications: me, newCount, total: me.length });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to load your notifications" });
+  }
+});
+
 // ── GET /api/notifications ──────────────────────────────────────────────
 // ownerOnly — list all submissions with read/archive/delete
 

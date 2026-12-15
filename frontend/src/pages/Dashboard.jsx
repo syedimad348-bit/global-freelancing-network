@@ -165,6 +165,54 @@ export default function Dashboard() {
     return () => clearInterval(id);
   }, [loadNotifications]);
 
+  // Periodically refresh the current user's profile (plan) from the server
+  // so a payment approval by the owner reflects without re-login.
+  useEffect(() => {
+    const refresh = async () => {
+      try {
+        const me = await apiFetch('/api/auth/me', {}, { retries: 0 });
+        if (me && (me._id || me.email)) {
+          try {
+            const prev = JSON.parse(localStorage.getItem('user') || '{}');
+            if (prev && me.plan !== prev.plan) {
+              localStorage.setItem('user', JSON.stringify({ ...prev, ...me }));
+              // Force a reload to pick up the new plan in tiers everywhere
+              setTimeout(() => window.location.reload(), 300);
+            } else if (prev) {
+              localStorage.setItem('user', JSON.stringify({ ...prev, ...me }));
+            }
+          } catch (_e) {}
+        }
+      } catch (_e) {}
+    };
+    if (!user) return;
+    refresh();
+    const id = setInterval(refresh, 45 * 1000);
+    return () => clearInterval(id);
+  }, [user?.email]);
+
+  // Fetch the logged-in user's own notifications (plan upgrades, etc.)
+  useEffect(() => {
+    const loadMine = async () => {
+      try {
+        const d = await apiFetch('/api/notifications/me', {}, { retries: 0 });
+        if (d && Array.isArray(d.notifications)) {
+          setNotifications((prev) => {
+            const planNotes = d.notifications.map((n) => ({
+              id: n._id,
+              kind: 'account',
+              title: n.status === 'new' ? 'Plan updated' : 'Account notice',
+              text: n.message || 'Your account was updated.',
+              ts: n.createdAt || Date.now(),
+            }));
+            return [...planNotes, ...prev.filter((p) => p.kind !== 'account')];
+          });
+        }
+      } catch (_e) {}
+    };
+    if (user?.email) { loadMine(); const id = setInterval(loadMine, 45000); return () => clearInterval(id); }
+  }, [user?.email]);
+
   useEffect(() => {
     if (user?.email?.toLowerCase() !== OWNER_EMAIL) return;
     apiFetch('/api/notifications/count').then((d) => setOwnerNewCount(d?.newCount || 0)).catch(() => {});
