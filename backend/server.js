@@ -134,7 +134,7 @@ function encodeMongoURI(uri) {
 
 if (process.env.MONGO_URL) {
   const safeURI = encodeMongoURI(process.env.MONGO_URL);
-  mongoConnectionPromise = mongoose.connect(safeURI)
+  mongoConnectionPromise = mongoose.connect(safeURI, { dbName: 'freelance_network' })
     .then(async () => {
       console.log('✅ MongoDB connected');
       await fetchAllJobs();

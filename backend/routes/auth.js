@@ -16,7 +16,6 @@ const { createRateLimiter } = require("../middleware/rateLimit");
 
 const router = express.Router();
 const INTERESTS = ["Video Editing", "Python", "AI", "Marketing", "Health", "Graphics"];
-const volatileUsers = new Map();
 
 const sensitiveRateLimit = createRateLimiter({ windowMs: 60000, max: 30, message: "Too many auth attempts. Please wait a moment." });
 
@@ -98,18 +97,7 @@ router.post("/register", sensitiveRateLimit, asyncHandler(async (req, res) => {
 
   const normalizedEmail = email.toLowerCase();
   if (mongoose.connection.readyState !== 1) {
-    if (volatileUsers.has(normalizedEmail)) {
-      throw new AppError("Email already registered", 409, "EMAIL_EXISTS");
-    }
-    const fallbackUser = {
-      _id: `offline-${Date.now()}`,
-      name,
-      email: normalizedEmail,
-      plan: "free",
-    };
-    volatileUsers.set(normalizedEmail, { ...fallbackUser, password });
-    const accessToken = createAccessToken(fallbackUser._id, fallbackUser.email);
-    return res.json({ accessToken, user: fallbackUser, degradedMode: true });
+    throw new AppError("Registration requires database connection. Please try again shortly.", 503, "DB_REQUIRED");
   }
 
   const exists = await User.findOne({ email: normalizedEmail });
@@ -184,17 +172,7 @@ router.post("/login", sensitiveRateLimit, asyncHandler(async (req, res) => {
 
   const normalizedEmail = email.toLowerCase();
   if (mongoose.connection.readyState !== 1) {
-    const fallbackUser = volatileUsers.get(normalizedEmail);
-    if (!fallbackUser || fallbackUser.password !== password) {
-      throw new AppError("Invalid email or password", 401, "INVALID_CREDENTIALS");
-    }
-    const accessToken = createAccessToken(fallbackUser._id, fallbackUser.email);
-    return res.json({
-      accessToken,
-      user: sanitizeUser(fallbackUser),
-      degradedMode: true,
-      warning: "Running in offline mode because database is unavailable.",
-    });
+    throw new AppError("Login requires database connection. Please try again shortly.", 503, "DB_REQUIRED");
   }
 
   const user = await User.findOne({ email: normalizedEmail });
@@ -255,11 +233,7 @@ router.put("/interests", protect, asyncHandler(async (req, res) => {
   const incoming = Array.isArray(req.body?.interests) ? req.body.interests : [];
   const unique = [...new Set(incoming.map((item) => String(item).trim()).filter(Boolean))];
   if (mongoose.connection.readyState !== 1) {
-    const fallback = [...volatileUsers.values()].find((u) => u._id === req.user.id);
-    if (!fallback) throw new AppError("User not found in offline mode", 404, "USER_NOT_FOUND");
-    fallback.interests = unique;
-    volatileUsers.set(fallback.email, fallback);
-    return res.json({ user: sanitizeUser(fallback), degradedMode: true });
+    throw new AppError("Interests sync requires database connection.", 503, "DB_REQUIRED");
   }
   if (!/^[a-fA-F0-9]{24}$/.test(String(req.user.id))) {
     throw new AppError("Interests sync requires a full account (database mode).", 400, "INVALID_USER_ID");
@@ -270,14 +244,10 @@ router.put("/interests", protect, asyncHandler(async (req, res) => {
 
 router.get("/me", protect, asyncHandler(async (req, res) => {
   if (mongoose.connection.readyState !== 1) {
-    const fallback = [...volatileUsers.values()].find((u) => u._id === req.user.id);
-    if (!fallback) throw new AppError("User not found in offline mode", 404, "USER_NOT_FOUND");
-    return res.json(sanitizeUser(fallback));
+    throw new AppError("Database connection required.", 503, "DB_REQUIRED");
   }
   if (!/^[a-fA-F0-9]{24}$/.test(String(req.user.id))) {
-    const fallback = [...volatileUsers.values()].find((u) => u._id === req.user.id);
-    if (!fallback) throw new AppError("User not found in offline mode", 404, "USER_NOT_FOUND");
-    return res.json(sanitizeUser(fallback));
+    throw new AppError("Invalid user ID.", 400, "INVALID_USER_ID");
   }
   const user = await User.findById(req.user.id).select("-password -refreshTokenHash");
   if (!user) throw new AppError("User not found", 404, "USER_NOT_FOUND");

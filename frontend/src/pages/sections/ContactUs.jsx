@@ -28,7 +28,7 @@ export default function ContactUs() {
 
     setBusy(true);
     try {
-      const res = await apiFetch('/api/notifications/submit', {
+      const data = await apiFetch('/api/notifications/submit', {
         method: 'POST',
         body: JSON.stringify({
           name: form.name.trim(),
@@ -39,7 +39,7 @@ export default function ContactUs() {
           sourcePage: 'ContactUs',
         }),
       });
-      if (!res.ok) throw new Error((await res.json()).error || 'Submission failed.');
+      if (!data?.ok && !data?.success) throw new Error(data?.error?.message || data?.message || 'Submission failed.');
       setSuccess(true);
     } catch (err) {
       setError(err.message || 'Unable to submit. Please try again.');

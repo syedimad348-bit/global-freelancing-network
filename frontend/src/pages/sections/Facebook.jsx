@@ -187,20 +187,19 @@ function FacebookNicheModal({ niche, onClose, onSuccess }) {
     }
     setBusy(true);
     try {
-      const res = await apiFetch('/api/notifications/submit', {
+      const data = await apiFetch('/api/notifications/submit', {
         method: 'POST',
         body: JSON.stringify({
           name,
           email,
           phone,
-          message: notes,
+          message: notes || `Interested in ${niche.name}`,
           formType: 'facebook',
           sourcePage: 'FacebookSection',
           details: { nicheName: niche.name, nicheId: niche.id },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || data?.message || 'Submission failed. Please try again.');
+      if (!data?.ok && !data?.success) throw new Error(data?.error?.message || data?.message || 'Submission failed. Please try again.');
       onSuccess({ nicheName: niche.name, name, email, phone, notes });
     } catch (err) {
       setError(err.message || 'Something went wrong. Please try again.');

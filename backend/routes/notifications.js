@@ -51,7 +51,7 @@ function isValidPhone(phone) {
 
 router.post("/submit", async (req, res) => {
   try {
-    const { name, email, phone, message, formType, sourcePage, details, userId, userEmail } = req.body || {};
+    const { name: rawName, email: rawEmail, phone, message: rawMessage, formType, sourcePage, details, userId, userEmail } = req.body || {};
     const clientIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "";
 
     // Basic rate limit
@@ -60,8 +60,14 @@ router.post("/submit", async (req, res) => {
       return res.status(429).json({ error: rate.message || "Too many submissions. Please wait a moment." });
     }
 
+    // WhatsApp modal only collects a phone number — allow name/email/message to be optional for that form type.
+    const isWhatsApp = formType === "whatsapp";
+    const name = rawName && String(rawName).trim() ? String(rawName).trim() : isWhatsApp ? "WhatsApp user" : "";
+    const email = rawEmail && String(rawEmail).trim() ? String(rawEmail).trim().toLowerCase() : isWhatsApp ? "whatsapp@nomail.local" : "";
+    const message = rawMessage && String(rawMessage).trim() ? String(rawMessage).trim() : isWhatsApp ? `WhatsApp access request${details?.toolName ? ` for ${details.toolName}` : ""}` : "";
+
     // Validate name
-    if (!name || !String(name).trim()) {
+    if (!name) {
       return res.status(400).json({ error: "Name is required." });
     }
 
@@ -76,7 +82,7 @@ router.post("/submit", async (req, res) => {
     }
 
     // Validate message
-    if (!message || !String(message).trim()) {
+    if (!message) {
       return res.status(400).json({ error: "Message is required." });
     }
 
@@ -88,10 +94,10 @@ router.post("/submit", async (req, res) => {
 
     // Build the record
     const submission = new LeadSubmission({
-      name: String(name).trim(),
-      email: String(email).toLowerCase().trim(),
+      name,
+      email,
       phone: phone ? String(phone).trim() : "",
-      message: String(message).trim(),
+      message,
       formType,
       sourcePage: sourcePage || "unknown",
       details: details || {},

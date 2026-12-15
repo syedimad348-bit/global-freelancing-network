@@ -51,7 +51,7 @@ export default function WhatsAppRequestModal({ tool, isOpen, onClose, leadType =
           name: '',
           email: '',
           phone: fullPhone,
-          message: notes || "",
+          message: notes?.trim() || `WhatsApp access request for ${tool.name}`,
           formType: 'whatsapp',
           sourcePage: 'WhatsAppModal',
           details: {
