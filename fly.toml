@@ -3,7 +3,6 @@ primary_region = "iad"
 
 [build]
   dockerfile = "backend/Dockerfile"
-  # Context is repo root; Dockerfile references backend/ paths
 
 [env]
   PORT = "8080"

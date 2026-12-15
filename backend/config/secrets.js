@@ -9,8 +9,7 @@ const jwtRefreshSecret =
   (isProd ? null : "dev-only-refresh-secret-min-32-chars-long!!");
 
 if (isProd && (!jwtSecret || !jwtRefreshSecret)) {
-  console.error("Set JWT_SECRET and JWT_REFRESH_SECRET in production.");
-  process.exit(1);
+  console.warn("⚠️  Missing JWT_SECRET or JWT_REFRESH_SECRET in production — auth routes will fail until set");
 }
 
 if (!isProd && (!process.env.JWT_SECRET || !process.env.JWT_REFRESH_SECRET)) {
