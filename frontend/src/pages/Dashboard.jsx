@@ -533,6 +533,22 @@ className={[
           </AnimatePresence>
         </main>
 
+        {/* Floating WhatsApp feedback button (all pages) */}
+        <a
+          href="https://wa.me/923356810009?text=Hello!%20I%20want%20to%20share%20feedback%20about%20Global%20Freelancing%20Network."
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Chat with us on WhatsApp"
+          className="fixed bottom-5 right-5 z-50 w-14 h-14 rounded-full bg-[#25D366] text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all grid place-items-center group"
+        >
+          <svg viewBox="0 0 24 24" className="w-7 h-7" fill="currentColor" aria-hidden="true">
+            <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.9-4.45 9.9-9.91 0-2.65-1.03-5.14-2.9-7.01A9.83 9.83 0 0 0 12.04 2m.01 1.67c2.2 0 4.26.86 5.82 2.42a8.17 8.17 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.24 8.23-.87 0-1.73-.14-2.55-.42l-.18-.06-3.12.82.83-3.04-.11-.17a8.16 8.16 0 0 1-1.25-4.36c.01-4.54 3.7-8.25 8.39-8.25M8.53 7.33c-.16 0-.43.06-.66.31-.22.25-.86.85-.86 2.07 0 1.22.89 2.39 1.01 2.56.12.16 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.59.19 1.13.12 1.56-.08.48-.23 1.47-.6 1.69-1.18.22-.58.22-1.07.15-1.18-.07-.1-.23-.16-.48-.27-.25-.14-1.47-.74-1.69-.82-.23-.08-.37-.12-.56.12-.16.25-.64.81-.78.97-.15.17-.29.19-.53.07-.26-.13-1.06-.39-2-1.23-.74-.66-1.23-1.47-1.38-1.72-.12-.24-.01-.37.11-.5.11-.11.26-.3.38-.47.12-.16.15-.27.23-.45.08-.15.03-.3-.03-.45-.16-.38-.36-.82-.48-1.17-.12-.31-.24-.27-.43-.27z" />
+          </svg>
+          <span className="hidden sm:block absolute right-full mr-3 whitespace-nowrap px-3 py-1.5 rounded-lg bg-ink text-white text-xs font-bold shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+            Feedback on WhatsApp
+          </span>
+        </a>
+
         {/* Global WhatsApp Trick Modal */}
         <WhatsAppRequestModal
           tool={selectedTrickForModal}

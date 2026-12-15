@@ -48,23 +48,26 @@ export default function ContactUs() {
     }
   };
 
-  const current = FORM_TYPES.find((f) => f.id === mode);
-  const { Icon } = current || FORM_TYPES[0];
+  const current = FORM_TYPES.find((f) => f.id === mode) || FORM_TYPES[0];
+  const ModeIcon = current.icon;
 
   return (
     <div className="max-w-2xl mx-auto space-y-4 px-4">
       <div className="card">
         <div className="p-4 border-b border-line bg-surface-subtle flex flex-wrap gap-2 items-center">
-          {FORM_TYPES.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setMode(t.id)}
-              className={['px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5', mode === t.id ? 'bg-emerald-500 text-white shadow-sm' : 'text-ink-muted hover:text-ink hover:bg-white/[0.04]'].join(' ')}
-            >
-              <Icon className="w-3 h-3" />
-              {t.label}
-            </button>
-          ))}
+          {FORM_TYPES.map((t) => {
+            const TabIcon = t.icon;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setMode(t.id)}
+                className={['px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5', mode === t.id ? 'bg-emerald-500 text-white shadow-sm' : 'text-ink-muted hover:text-ink hover:bg-white/[0.04]'].join(' ')}
+              >
+                <TabIcon className="w-3 h-3" />
+                {t.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="p-4">
@@ -83,7 +86,7 @@ export default function ContactUs() {
                 <input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="input h-10" placeholder="+923001234567" />
               </div>
               <div>
-                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle block mb-1">{current.label}</label>
+                <label className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle block mb-1 flex items-center gap-1.5"><ModeIcon className="w-3 h-3" /> {current.label}</label>
                 <textarea rows={4} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} className="input h-24 resize-none" placeholder={current.placeholder} />
               </div>
               {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
@@ -102,6 +105,29 @@ export default function ContactUs() {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Direct contact: phone + WhatsApp */}
+      <div className="card p-4 flex flex-col sm:flex-row items-center gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-11 h-11 rounded-full bg-emerald-500/15 text-emerald-600 grid place-items-center shrink-0">
+            <Phone className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">Call / WhatsApp</p>
+            <p className="text-sm font-black text-ink">+92 335 6810009</p>
+            <p className="text-xs text-ink-muted">Mon–Sat, 9am–9pm (PKT)</p>
+          </div>
+        </div>
+        <a
+          href="https://wa.me/923356810009?text=Hello!%20I%20need%20help%20with%20Global%20Freelancing%20Network."
+          target="_blank"
+          rel="noopener noreferrer"
+          className="sm:ml-auto inline-flex items-center gap-2 h-11 px-5 rounded-xl bg-[#25D366] text-white font-bold text-sm shadow-sm hover:brightness-105 transition-all"
+        >
+          <MessageCircle className="w-4 h-4" />
+          Chat on WhatsApp
+        </a>
       </div>
     </div>
   );

@@ -39,38 +39,62 @@ async function refreshSession() {
 }
 
 export async function apiFetchFormData(path, formData, meta = {}) {
-  const { timeoutMs = 30000 } = meta;
+  const { timeoutMs = 60000 } = meta;
   let attempt = 0;
+  let last401 = null;
   while (attempt < 2) {
     attempt += 1;
     const url = `${API_BASE_URL}${path}`;
     const token = getAccessToken();
     const controller = new AbortController();
     const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
-    const response = await fetch(url, {
-      method: "POST",
-      credentials: "include",
-      signal: controller.signal,
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: formData,
-    });
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        credentials: "include",
+        signal: controller.signal,
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: formData,
+      });
+    } catch (networkErr) {
+      clearTimeout(timeoutHandle);
+      if (networkErr?.name === "AbortError") {
+        throw new Error("Upload timed out. Please check your connection and try again.");
+      }
+      throw new Error("Network issue: unable to reach server. Please try again.");
+    }
     clearTimeout(timeoutHandle);
     if (response.status === 401 && attempt === 1) {
-      await refreshSession();
+      last401 = response;
+      // Token may have expired — try to silently refresh, but never surface
+      // the raw refresh error (e.g. "Refresh token missing") to the user.
+      try {
+        await refreshSession();
+      } catch (_refreshErr) {
+        // No valid refresh cookie — fall through and retry once with the
+        // stored token (covers demo tokens and cross-site cookie issues).
+      }
       continue;
     }
     const contentType = response.headers.get('content-type') || '';
     const isJson = contentType.includes('application/json');
     const payload = isJson ? await response.json().catch(() => ({})) : await response.text().catch(() => '');
     if (!response.ok) {
+      if (response.status === 401) {
+        throw new Error("Your session has expired. Please log in again and retry the upload.");
+      }
       const msg = isJson ? (payload?.error?.message || payload?.message || payload?.error || "Request failed") : `Server error (${response.status})`;
       throw new Error(typeof msg === 'string' ? msg : 'CV upload failed');
     }
     return payload;
   }
-  throw new Error("Request failed after refresh");
+  if (last401) {
+    throw new Error("Your session has expired. Please log in again and retry the upload.");
+  }
+  throw new Error("CV upload failed after retry. Please try again.");
 }
 
 export async function apiFetch(path, options = {}, meta = {}) {

@@ -1,66 +1,129 @@
 import React, { useEffect, useState } from 'react';
 import { isOwner, OWNER_EMAIL } from '../../lib/tiers';
-
-const ADMIN_API_TOKEN_KEY = 'token';
-
-function getToken() {
-  try { return localStorage.getItem(ADMIN_API_TOKEN_KEY); } catch { return null; }
-}
-
-async function apiFetch(path, { method = 'GET', body } = {}) {
-  const token = getToken();
-  const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
-  const opts = { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) };
-  const res = await fetch(path, opts);
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`API ${path} failed (${res.status}): ${txt}`);
-  }
-  return res.json();
-}
-
-async function blockUsers(userIds) { return apiFetch('/api/admin/users/block', { method: 'POST', body: { userIds } }); }
-async function unblockUsers(userIds) { return apiFetch('/api/admin/users/unblock', { method: 'POST', body: { userIds } }); }
-async function deleteUsers(userIds) { return apiFetch('/api/admin/users/delete', { method: 'POST', body: { userIds } }); }
-async function removeAllUsers() { return apiFetch('/api/admin/users/remove-all', { method: 'POST', body: { confirm: 'REMOVE_ALL' } }); }
+import { apiFetch } from '../../lib/api';
 
 export default function Admin({ user }) {
   const [m, setM] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [tab, setTab] = useState('users');
   const [leads, setLeads] = useState([]);
   const [cvFiles, setCvFiles] = useState([]);
-  // Bulk management state
+  const [payments, setPayments] = useState([]);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalAction, setModalAction] = useState(null); // 'block' | 'unblock' | 'delete' | 'removeAll'
+  const [modalAction, setModalAction] = useState(null);
   const [modalTitle, setModalTitle] = useState('');
   const [modalDesc, setModalDesc] = useState('');
   const [modalBusy, setModalBusy] = useState(false);
   const [modalTargetIds, setModalTargetIds] = useState(null);
 
+  const isOwnerEmail = (email) => email?.toLowerCase() === OWNER_EMAIL;
+  const users = m?.users || [];
+
+  const loadAll = async () => {
+    setLoadError(null);
+    try {
+      const d = await apiFetch('/api/admin/users');
+      setM({ users: d.users || [], totalUsers: d.totalUsers || (d.users || []).length });
+    } catch (err) {
+      setLoadError(err.message || 'Failed to load users');
+      setM({ users: [], totalUsers: 0 });
+    }
+    try {
+      const data = await apiFetch('/api/features/leads');
+      setLeads(data?.leads || []);
+    } catch { setLeads([]); }
+    try {
+      const data = await apiFetch('/api/jobs/cv-files');
+      setCvFiles(data?.files || []);
+    } catch { setCvFiles([]); }
+    try {
+      const data = await apiFetch('/api/payments');
+      setPayments(data?.payments || []);
+    } catch { setPayments([]); }
+  };
+
   useEffect(() => {
     if (!isOwner(user)) return;
-    const token = getToken();
-    const headers = token ? { Authorization: `Bearer ${token}` } : {};
-
-    Promise.all([
-      apiFetch('/api/admin/users').then((d) => {
-        setM((prev) => ({
-          ...(prev || {}),
-          users: d.users || [],
-          totalUsers: d.totalUsers || (d.users || []).length,
-        }));
-      }).catch(() => {}),
-      fetch('/api/features/leads', { headers })
-        .then((r) => (r.ok ? r.json() : { leads: [] }))
-        .then((data) => setLeads(data?.leads || []))
-        .catch(() => setLeads([])),
-      fetch('/api/jobs/cv-files', { headers })
-        .then((r) => (r.ok ? r.json() : { files: [] }))
-        .then((data) => setCvFiles(data?.files || []))
-        .catch(() => setCvFiles([])),
-    ]);
+    loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  // --- bulk action helpers ---
+  const blockUsers = (userIds) => apiFetch('/api/admin/users/block', { method: 'POST', body: JSON.stringify({ userIds }) });
+  const unblockUsers = (userIds) => apiFetch('/api/admin/users/unblock', { method: 'POST', body: JSON.stringify({ userIds }) });
+  const deleteUsers = (userIds) => apiFetch('/api/admin/users/delete', { method: 'POST', body: JSON.stringify({ userIds }) });
+  const removeAllUsers = () => apiFetch('/api/admin/users/remove-all', { method: 'POST', body: JSON.stringify({ confirm: 'REMOVE_ALL' }) });
+
+  function openModal(action, singleUser) {
+    if (action === 'removeAll') {
+      setModalTitle('Remove all users');
+      setModalDesc('This will permanently delete ALL users except the owner account. This cannot be undone.');
+      setModalAction('removeAll');
+      setModalTargetIds(null);
+    } else if (singleUser) {
+      const verb = action === 'block' ? 'block' : (action === 'unblock' ? 'unblock' : 'delete');
+      setModalTitle(`${verb.charAt(0).toUpperCase() + verb.slice(1)} user`);
+      setModalDesc(`Are you sure you want to ${verb} "${singleUser.name} (${singleUser.email})"? This action cannot be undone.`);
+      setModalAction(action);
+      setModalTargetIds([singleUser.id]);
+    } else {
+      const ownerFiltered = Array.from(selectedIds).filter((id) => {
+        const u = users.find((x) => x.id === id);
+        return u && !isOwnerEmail(u.email);
+      });
+      if (!ownerFiltered.length) return;
+      const verb = action === 'block' ? 'block' : (action === 'unblock' ? 'unblock' : 'delete');
+      setModalTitle(`${verb.charAt(0).toUpperCase() + verb.slice(1)} ${ownerFiltered.length} user(s)`);
+      setModalDesc(`Are you sure you want to ${verb} ${ownerFiltered.length} selected user(s)? This action cannot be undone.`);
+      setModalAction(action);
+      setModalTargetIds(ownerFiltered);
+    }
+    setModalOpen(true);
+  }
+
+  async function executeModalAction() {
+    setModalBusy(true);
+    try {
+      if (modalAction === 'removeAll') {
+        await removeAllUsers();
+        setM((prev) => ({ ...(prev || {}), users: [], totalUsers: 0 }));
+        setSelectedIds(new Set());
+        setModalOpen(false);
+      } else if (modalAction === 'block') {
+        const targetIds = modalTargetIds || [];
+        await blockUsers(targetIds);
+        setM((prev) => ({ ...(prev || { users: [], totalUsers: 0 }), users: (prev?.users || []).map((u) => (targetIds.includes(u.id) ? { ...u, blocked: true } : u)) }));
+        setSelectedIds(new Set(targetIds));
+        setModalOpen(false);
+      } else if (modalAction === 'unblock') {
+        const targetIds = modalTargetIds || [];
+        await unblockUsers(targetIds);
+        setM((prev) => ({ ...(prev || { users: [], totalUsers: 0 }), users: (prev?.users || []).map((u) => (targetIds.includes(u.id) ? { ...u, blocked: false } : u)) }));
+        setSelectedIds(new Set(targetIds));
+        setModalOpen(false);
+      } else if (modalAction === 'delete') {
+        const targetIds = modalTargetIds || [];
+        await deleteUsers(targetIds);
+        setM((prev) => ({ ...(prev || { users: [], totalUsers: 0 }), users: (prev?.users || []).filter((u) => !targetIds.includes(u.id)) }));
+        setSelectedIds(new Set());
+        setModalOpen(false);
+      }
+    } catch (err) {
+      alert(`Action failed: ${err.message}`);
+    } finally {
+      setModalBusy(false);
+    }
+  }
+
+  const reviewPayment = async (id, status) => {
+    try {
+      await apiFetch(`/api/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      setPayments((prev) => prev.map((p) => (String(p._id) === String(id) ? { ...p, status } : p)));
+    } catch (err) {
+      alert(`Failed to update payment: ${err.message}`);
+    }
+  };
 
   if (!isOwner(user)) {
     return (
@@ -73,13 +136,15 @@ export default function Admin({ user }) {
       </div>
     );
   }
-      if (!m) return <div className="card py-16 text-center text-ink-muted">Loading admin metrics…</div>;
 
-  const isOwnerEmail = (email) => email?.toLowerCase() === OWNER_EMAIL;
-  const users = (m.users || []).filter((u) => {
-    // Admin Users tab shows all users including owner but marks owner as protected
-    return true;
-  });
+  if (!m) {
+    return (
+      <div className="card py-16 text-center text-ink-muted">
+        <p>Loading admin metrics…</p>
+        {loadError && <p className="mt-2 text-sm text-rose-500">{loadError}</p>}
+      </div>
+    );
+  }
 
   const selectedCount = selectedIds.size;
   const hasSelection = selectedCount > 0;
@@ -100,11 +165,17 @@ export default function Admin({ user }) {
           </span>
           <h1 className="mt-3 text-2xl sm:text-3xl font-black text-ink">Welcome back, owner.</h1>
           <p className="mt-2 text-sm text-ink-muted">Live metrics, payments, trending sections, and user controls.</p>
+          {loadError && (
+            <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700 flex items-center justify-between gap-3">
+              <span>{loadError}</span>
+              <button onClick={loadAll} className="font-bold underline shrink-0">Retry</button>
+            </div>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <Kpi label="Total users" value={m.totalUsers || users.length} delta={`${users.filter((u) => u.status !== 'blocked').length} active`} tone="brand" />
+        <Kpi label="Total users" value={m.totalUsers || users.length} delta={`${users.filter((u) => !u.blocked).length} active`} tone="brand" />
         <Kpi label="Pro / Premium" value={users.filter((u) => u.plan === 'pro' || u.plan === 'premium').length} tone="emerald" />
         <Kpi label="Blocked" value={users.filter((u) => u.blocked).length} tone="rose" />
         <Kpi label="Applications" value={m.totalApplies || users.reduce((s, u) => s + (u.savedJobsCount || 0), 0).toLocaleString()} delta="lifetime" tone="amber" />
@@ -113,6 +184,7 @@ export default function Admin({ user }) {
       <div className="flex gap-2 flex-wrap items-center">
         <Tab active={tab === 'users'} onClick={() => { setTab('users'); setSelectedIds(new Set()); }}>Users ({users.length})</Tab>
         <Tab active={tab === 'cvs'} onClick={() => { setTab('cvs'); setSelectedIds(new Set()); }}>CVs ({cvFiles.length})</Tab>
+        <Tab active={tab === 'payments'} onClick={() => { setTab('payments'); setSelectedIds(new Set()); }}>Payments ({payments.filter((p) => p.status === 'pending').length} new)</Tab>
         <Tab active={tab === 'requests'} onClick={() => { setTab('requests'); setSelectedIds(new Set()); }}>Requests ({leads.length})</Tab>
       </div>
 
@@ -231,7 +303,7 @@ export default function Admin({ user }) {
                   <td className="py-2 px-2 text-ink-muted">{f.uploaderEmail || '—'}</td>
                   <td className="py-2 px-2 text-ink">{f.originalName || f.filename}</td>
                   <td className="py-2 px-2 text-ink-muted">{(f.size / 1024).toFixed(1)} KB</td>
-                  <td className="py-2 px-2 text-ink-muted">{new Date(f.uploadedAt || f.createdAt).toLocaleDateString()}</td>
+                  <td className="py-2 px-2 text-ink-muted">{f.uploadedAt || f.createdAt ? new Date(f.uploadedAt || f.createdAt).toLocaleDateString() : '—'}</td>
                   <td className="py-2 px-2">
                     <a
                       href={`/api/jobs/cv-files/${f._id}`}
@@ -244,15 +316,12 @@ export default function Admin({ user }) {
                   </td>
                   <td className="py-2 px-2 text-right">
                     <button
-                      onClick={() => {
+                      onClick={async () => {
                         if (!window.confirm('Delete this CV file?')) return;
-                        const token = localStorage.getItem('token');
-                        fetch(`/api/jobs/cv-files/${f._id}`, {
-                          method: 'DELETE',
-                          headers: token ? { Authorization: `Bearer ${token}` } : {},
-                        }).then((r) => {
-                          if (r.ok) setCvFiles(cvFiles.filter((x) => x._id !== f._id));
-                        });
+                        try {
+                          await apiFetch(`/api/jobs/cv-files/${f._id}`, { method: 'DELETE' });
+                          setCvFiles(cvFiles.filter((x) => x._id !== f._id));
+                        } catch (err) { alert(`Delete failed: ${err.message}`); }
                       }}
                       className="text-xs font-bold text-rose-400 hover:text-rose-200 underline px-2 py-1"
                     >
@@ -263,6 +332,58 @@ export default function Admin({ user }) {
               ))}
               {cvFiles.length === 0 && (
                 <tr><td colSpan="7" className="py-6 text-center text-ink-muted text-sm">No CV files uploaded yet.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Payments tab */}
+      {tab === 'payments' && (
+        <div className="card overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[10px] uppercase tracking-wider text-ink-subtle font-semibold border-b border-line">
+                <th className="text-left py-2 px-2">User</th>
+                <th className="text-left py-2 px-2">Email</th>
+                <th className="text-left py-2 px-2">Method</th>
+                <th className="text-left py-2 px-2">Transaction ID</th>
+                <th className="text-left py-2 px-2">Amount</th>
+                <th className="text-left py-2 px-2">Plan</th>
+                <th className="text-left py-2 px-2">Screenshot</th>
+                <th className="text-left py-2 px-2">Status</th>
+                <th className="text-left py-2 px-2">Submitted</th>
+                <th className="text-right py-2 px-2">Review</th>
+              </tr>
+            </thead>
+            <tbody>
+              {payments.map((p) => (
+                <tr key={p._id} className="border-b border-line/60 last:border-0">
+                  <td className="py-2 px-2 text-ink font-medium">{p.userName || 'Unknown'}</td>
+                  <td className="py-2 px-2 text-ink-muted">{p.userEmail || '—'}</td>
+                  <td className="py-2 px-2 text-ink capitalize">{p.method}</td>
+                  <td className="py-2 px-2 font-mono text-xs text-ink">{p.transactionId}</td>
+                  <td className="py-2 px-2 text-ink-muted">PKR {p.amountPkr?.toLocaleString() || '—'}</td>
+                  <td className="py-2 px-2 text-xs capitalize">{p.plan}</td>
+                  <td className="py-2 px-2">
+                    {p.screenshotName ? (
+                      <img src={p.screenshotUrl || '#'} alt="Payment screenshot" className="w-16 h-12 object-cover rounded-lg border border-line" loading="lazy" />
+                    ) : <span className="text-ink-subtle text-xs">—</span>}
+                  </td>
+                  <td className="py-2 px-2"><Badge tone={p.status === 'approved' ? 'emerald' : p.status === 'rejected' ? 'rose' : 'amber'}>{p.status}</Badge></td>
+                  <td className="py-2 px-2 text-xs text-ink-muted">{p.createdAt ? new Date(p.createdAt).toLocaleDateString() : '—'}</td>
+                  <td className="py-2 px-2 text-right">
+                    {p.status === 'pending' && (
+                      <div className="flex gap-1 justify-end">
+                        <button onClick={() => reviewPayment(p._id, 'approved')} className="text-xs font-bold px-2 py-1 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/25">Approve</button>
+                        <button onClick={() => reviewPayment(p._id, 'rejected')} className="text-xs font-bold px-2 py-1 rounded bg-rose-500/15 border border-rose-400/30 text-rose-300 hover:bg-rose-500/25">Reject</button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {payments.length === 0 && (
+                <tr><td colSpan="10" className="py-6 text-center text-ink-muted text-sm">No payment submissions yet.</td></tr>
               )}
             </tbody>
           </table>
@@ -285,11 +406,11 @@ export default function Admin({ user }) {
             </thead>
             <tbody>
               {leads.map((l) => (
-                <tr key={l.id} className="border-b border-line/60 last:border-0">
-                  <td className="py-2 px-2"><Badge tone={l.type === 'facebook' ? 'indigo' : l.type === 'tricks' ? 'emerald' : 'brand'}>{l.type.charAt(0).toUpperCase() + l.type.slice(1)}</Badge></td>
+                <tr key={l.id || l._id} className="border-b border-line/60 last:border-0">
+                  <td className="py-2 px-2"><Badge tone={l.type === 'facebook' ? 'indigo' : l.type === 'tricks' ? 'emerald' : 'brand'}>{(l.type || 'other').charAt(0).toUpperCase() + (l.type || 'other').slice(1)}</Badge></td>
                   <td className="py-2 px-2 text-ink">{l.name || 'Anonymous'}</td>
                   <td className="py-2 px-2 text-ink-muted">{l.email || '—'}</td>
-                  <td className="py-2 px-2 text-ink">{l.phoneNumber || l.normalizedNumber || '—'}</td>
+                  <td className="py-2 px-2 text-ink">{l.phoneNumber || l.normalizedNumber || l.phone || '—'}</td>
                   <td className="py-2 px-2 text-[10px] text-ink-muted">{new Date(l.createdAt || l.submittedAt).toLocaleDateString()}</td>
                   <td className="py-2 px-2"><Badge tone={l.status === 'processed' ? 'emerald' : 'brand'}>{l.status}</Badge></td>
                 </tr>
@@ -324,78 +445,6 @@ export default function Admin({ user }) {
       )}
     </div>
   );
-
-  // --- handlers ---
-  function openModal(action, singleUser) {
-    if (action === 'removeAll') {
-      setModalTitle('Remove all users');
-      setModalDesc('This will permanently delete ALL users except the owner account. This cannot be undone.');
-      setModalAction('removeAll');
-      setModalTargetIds(null);
-    } else if (singleUser) {
-      const verb = action === 'block' ? 'block' : (action === 'unblock' ? 'unblock' : 'delete');
-      setModalTitle(`${verb.charAt(0).toUpperCase() + verb.slice(1)} user`);
-      setModalDesc(`Are you sure you want to ${verb} "${singleUser.name} (${singleUser.email})"? This action cannot be undone.`);
-      setModalAction(action);
-      setModalTargetIds([singleUser.id]);
-    } else {
-      const ids = Array.from(selectedIds);
-      const ownerFiltered = ids.filter((id) => {
-        const u = users.find((x) => x.id === id);
-        return u && !isOwnerEmail(u.email);
-      });
-      if (!ownerFiltered.length) return;
-      const verb = action === 'block' ? 'block' : (action === 'unblock' ? 'unblock' : 'delete');
-      setModalTitle(`${verb.charAt(0).toUpperCase() + verb.slice(1)} ${ownerFiltered.length} user(s)`);
-      setModalDesc(`Are you sure you want to ${verb} ${ownerFiltered.length} selected user(s)? This action cannot be undone.`);
-      setModalAction(action);
-      setModalTargetIds(ownerFiltered);
-    }
-    setModalOpen(true);
-  }
-
-  async function executeModalAction() {
-    setModalBusy(true);
-    try {
-      if (modalAction === 'removeAll') {
-        await removeAllUsers();
-        setM((m) => ({ ...(m || {}), users: [], totalUsers: 0 }));
-        setSelectedIds(new Set());
-        setModalOpen(false);
-      } else if (modalAction === 'block') {
-        const targetIds = modalTargetIds || [];
-        await blockUsers(targetIds);
-        setM((m) => {
-          const base = m || { users: [], totalUsers: 0 };
-          return { ...base, users: (base.users || []).map((u) => (targetIds.includes(u.id) ? { ...u, blocked: true } : u)) };
-        });
-        setSelectedIds(new Set(targetIds));
-        setModalOpen(false);
-      } else if (modalAction === 'unblock') {
-        const targetIds = modalTargetIds || [];
-        await unblockUsers(targetIds);
-        setM((m) => {
-          const base = m || { users: [], totalUsers: 0 };
-          return { ...base, users: (base.users || []).map((u) => (targetIds.includes(u.id) ? { ...u, blocked: false } : u)) };
-        });
-        setSelectedIds(new Set(targetIds));
-        setModalOpen(false);
-      } else if (modalAction === 'delete') {
-        const targetIds = modalTargetIds || [];
-        await deleteUsers(targetIds);
-        setM((m) => {
-          const base = m || { users: [], totalUsers: 0 };
-          return { ...base, users: (base.users || []).filter((u) => !targetIds.includes(u.id)) };
-        });
-        setSelectedIds(new Set());
-        setModalOpen(false);
-      }
-    } catch (err) {
-      alert(`Action failed: ${err.message}`);
-    } finally {
-      setModalBusy(false);
-    }
-  }
 }
 
 function Kpi({ label, value, delta, tone }) {
