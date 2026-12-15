@@ -375,11 +375,12 @@ router.get('/', async (req, res) => {
       total,
       jobs: labeledJobs,
       nextCursor,
-      cursorBased: true,  // Indicates keyset pagination is in use
+      cursorBased: true,
       maxAgeHours,
     });
   } catch (err) {
-    res.status(500).json({ message: 'Server error' });
+    console.error('Jobs route error:', err.message, err.stack);
+    res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
 
