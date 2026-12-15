@@ -289,7 +289,7 @@ router.get('/', async (req, res) => {
       if (jobs.length > limit) {
         jobs = jobs.slice(0, limit);
         nextCursor = jobs[jobs.length - 1].fetchedAt
-          ? jobs[jobs.length - 1].fetchedAt.toISOString()
+          ? new Date(jobs[jobs.length - 1].fetchedAt).toISOString()
           : null;
       }
     } else {
@@ -366,7 +366,7 @@ router.get('/', async (req, res) => {
     // Determine next cursor for keyset pagination
     if (jobs.length > 0) {
       const lastJob = jobs[jobs.length - 1];
-      nextCursor = lastJob.fetchedAt ? lastJob.fetchedAt.toISOString() : null;
+      nextCursor = lastJob.fetchedAt ? new Date(lastJob.fetchedAt).toISOString() : null;
     }
 
     res.json({
