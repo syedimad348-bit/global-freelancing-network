@@ -283,7 +283,7 @@ async function fetchArbeitnow() {
 
 // ── JOBICY ────────────────────────────────────────────────────────────────────
 async function fetchJobicy() {
-  const data = await httpGet("https://jobicy.com/api/v2/remote-jobs?count=100");
+  const data = await httpGet("https://jobicy.com/api/v2/remote-jobs?count=500");
   if (!data) return 0;
   const jobs = data.jobs || [];
   let saved = 0;
