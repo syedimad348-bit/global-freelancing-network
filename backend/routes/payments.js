@@ -155,6 +155,36 @@ router.patch("/:id", protect, ownerOnly, asyncHandler(async (req, res) => {
   if (!payment) {
     throw new AppError("Payment not found", 404, "NOT_FOUND");
   }
+
+  // When approved, upgrade the user's plan on their account record(s).
+  if (status === "approved") {
+    try {
+      const upgraded = [];
+      // 1) Upgrade the account that submitted the payment (payment.userId).
+      const byId = await User.findById(payment.userId);
+      if (byId) {
+        byId.plan = payment.plan;
+        await byId.save();
+        upgraded.push(String(byId._id));
+      }
+      // 2) Also upgrade any account whose email matches the payment's userEmail
+      //    (covers users who paid while logged into a different ObjectId).
+      if (payment.userEmail && String(payment.userEmail).trim()) {
+        const byEmail = await User.findOne({
+          email: String(payment.userEmail).toLowerCase().trim(),
+          _id: { $nin: upgraded.map((u) => String(u)) },
+        });
+        if (byEmail) {
+          byEmail.plan = payment.plan;
+          await byEmail.save();
+          upgraded.push(String(byEmail._id));
+        }
+      }
+    } catch (_e) {
+      // Non-fatal: payment still marked approved even if plan sync failed.
+    }
+  }
+
   const { screenshotData, ...safe } = payment;
   res.json({ ok: true, payment: { ...safe, screenshotUrl: safe.screenshotName ? `/api/payments/${safe._id}/screenshot` : "" } });
 }));
