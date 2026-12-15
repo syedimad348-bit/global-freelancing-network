@@ -40,13 +40,16 @@ function isValidEmail(email) {
 // Validate Pakistani/international phone (optional)
 function isValidPhone(phone) {
   if (!phone) return true; // phone is optional
-  // Accept E.164 (+...) or local with 7-15 digits, commonly Pakistan: +92 xxx xxxxxxx or 0xx xxxxxxx
-  const cleaned = phone.replace(/\s+/g, "");
+  // Accept E.164 (+...), local with 0 prefix, or bare digits (e.g. US 17866001292)
+  const cleaned = phone.replace(/[\s\-\(\)]/g, "");
   if (cleaned.startsWith("+")) {
-    return /^\+[1-9]\d{7,14}$/.test(cleaned);
+    return /^\+[1-9]\d{6,14}$/.test(cleaned);
   }
-  // Local Pakistani: 0 followed by 10 digits total (e.g., 03001234567)
-  return /^0\d{9,14}$/.test(cleaned);
+  if (cleaned.startsWith("0")) {
+    return /^0\d{9,14}$/.test(cleaned);
+  }
+  // Bare digits — any country without a + prefix (7-15 digits)
+  return /^\d{7,15}$/.test(cleaned);
 }
 
 router.post("/submit", async (req, res) => {

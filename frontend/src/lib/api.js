@@ -86,7 +86,7 @@ export async function apiFetchFormData(path, formData, meta = {}) {
       if (response.status === 401) {
         throw new Error("Your session has expired. Please log in again and retry the upload.");
       }
-      const msg = isJson ? (payload?.error?.message || payload?.message || payload?.error || "Request failed") : `Server error (${response.status})`;
+      const msg = isJson ? (payload?.error?.message || (typeof payload?.error === 'string' ? payload.error : null) || payload?.message || "Request failed") : `Server error (${response.status})`;
       throw new Error(typeof msg === 'string' ? msg : 'CV upload failed');
     }
     return payload;
@@ -136,7 +136,7 @@ export async function apiFetch(path, options = {}, meta = {}) {
 
       const payload = isJson ? await response.json() : await response.text();
       if (!response.ok) {
-        const msg = isJson ? (payload?.error?.message || payload?.message || "Request failed") : `Server error (${response.status})`;
+        const msg = isJson ? (payload?.error?.message || (typeof payload?.error === 'string' ? payload.error : null) || payload?.message || "Request failed") : `Server error (${response.status})`;
         throw new Error(msg);
       }
       return payload;

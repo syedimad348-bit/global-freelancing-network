@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { isOwner, OWNER_EMAIL } from '../../lib/tiers';
 import { apiFetch } from '../../lib/api';
 
@@ -365,11 +365,9 @@ export default function Admin({ user }) {
                   <td className="py-2 px-2 font-mono text-xs text-ink">{p.transactionId}</td>
                   <td className="py-2 px-2 text-ink-muted">PKR {p.amountPkr?.toLocaleString() || '—'}</td>
                   <td className="py-2 px-2 text-xs capitalize">{p.plan}</td>
-                  <td className="py-2 px-2">
-                    {p.screenshotName ? (
-                      <img src={p.screenshotUrl || '#'} alt="Payment screenshot" className="w-16 h-12 object-cover rounded-lg border border-line" loading="lazy" />
-                    ) : <span className="text-ink-subtle text-xs">—</span>}
-                  </td>
+                    <td className="py-2 px-2">
+                      {p.screenshotName ? <ScreenshotThumb paymentId={String(p._id)} screenshotName={p.screenshotName} /> : <span className="text-ink-subtle text-xs">—</span>}
+                    </td>
                   <td className="py-2 px-2"><Badge tone={p.status === 'approved' ? 'emerald' : p.status === 'rejected' ? 'rose' : 'amber'}>{p.status}</Badge></td>
                   <td className="py-2 px-2 text-xs text-ink-muted">{p.createdAt ? new Date(p.createdAt).toLocaleDateString() : '—'}</td>
                   <td className="py-2 px-2 text-right">
@@ -444,6 +442,45 @@ export default function Admin({ user }) {
         </div>
       )}
     </div>
+  );
+}
+
+function ScreenshotThumb({ paymentId, screenshotName }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const objectUrlRef = useRef('');
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch(`/api/payments/${paymentId}/screenshot`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          credentials: 'include',
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        if (cancelled) return;
+        const objUrl = URL.createObjectURL(blob);
+        objectUrlRef.current = objUrl;
+        setUrl(objUrl);
+      } catch (err) {
+        if (!cancelled) setFailed(true);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current); };
+  }, [paymentId]);
+
+  if (loading) return <span className="text-ink-subtle text-xs">Loading…</span>;
+  if (failed || !url) return <span className="text-rose-400 text-xs font-bold">No image</span>;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" title={screenshotName || 'Payment screenshot'}>
+      <img src={url} alt="Payment screenshot" className="w-16 h-12 object-cover rounded-lg border border-line hover:opacity-90" loading="lazy" />
+    </a>
   );
 }
 

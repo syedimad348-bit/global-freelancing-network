@@ -107,7 +107,7 @@ router.get("/users", async (req, res) => {
         applies: u.usage?.appliesLeft || 0,
       }));
     }
-    res.json({ users });
+    res.json({ users, totalUsers: users.length });
   } catch (err) {
     res.status(500).json({ message: 'Server error getting users' });
   }
