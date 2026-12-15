@@ -1,6 +1,6 @@
 const axios = require("axios");
 
-const JOB_MAX_AGE_HOURS = 48;
+const JOB_MAX_AGE_HOURS = 240; // 10 days
 const JOB_FRESH_HOURS = 6;
 
 let cache = { jobs: [], updatedAt: null, warning: null };
@@ -165,7 +165,7 @@ async function parseRSS(xml, itemSpec) {
 }
 
 async function fetchRemotive() {
-  const data = await httpGet("https://remotive.com/api/remote-jobs?limit=100");
+  const data = await httpGet("https://remotive.com/api/remote-jobs?limit=500");
   if (!data) return [];
   return (data.jobs || []).map((j) => makeJob({
     _id: `remotive-${encodeURIComponent(j.url)}`,
@@ -184,7 +184,7 @@ async function fetchRemoteOK() {
     headers: { "User-Agent": "GlobalFreelancingNetwork/1.0" },
   });
   if (!data) return [];
-  return Array.isArray(data) ? data.filter((j) => j.id && j.position).slice(0, 120).map((j) => makeJob({
+  return Array.isArray(data) ? data.filter((j) => j.id && j.position).slice(0, 500).map((j) => makeJob({
     _id: `remoteok-${j.id}`,
     title: j.position, company: j.company || "Company",
     location: "Remote",
@@ -200,7 +200,7 @@ async function fetchRemoteOK() {
 
 async function fetchArbeitnow() {
   const all = [];
-  for (let page = 1; page <= 4; page++) {
+  for (let page = 1; page <= 8; page++) {
     const data = await httpGet(`https://www.arbeitnow.com/api/job-board-api?page=${page}`);
     if (!data) break;
     const jobs = data.data || [];
@@ -219,7 +219,7 @@ async function fetchArbeitnow() {
 }
 
 async function fetchJobicy() {
-  const data = await httpGet("https://jobicy.com/api/v2/remote-jobs?count=100");
+  const data = await httpGet("https://jobicy.com/api/v2/remote-jobs?count=500");
   if (!data) return [];
   return (data.jobs || []).map((j) => makeJob({
     _id: `jobicy-${encodeURIComponent(j.url)}`,
@@ -339,7 +339,7 @@ async function fetchJSearchBatch() {
     return [];
   }
 
-  const QUERIES_PER_RUN = 1;
+  const QUERIES_PER_RUN = 3;
   const batch = [];
   for (let i = 0; i < QUERIES_PER_RUN; i++) {
     batch.push(JSEARCH_QUERIES[(jsearchRotateIdx + i) % JSEARCH_QUERIES.length]);
@@ -354,7 +354,7 @@ async function fetchJSearchBatch() {
         params: {
           query: q.q,
           page: "1",
-          num_pages: "2",
+          num_pages: "3",
           date_posted: q.datePosted || "week",
           remote_jobs_only: "false",
         },

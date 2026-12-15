@@ -8,7 +8,7 @@ let jsearchMonthlyCount = 0;
 const JSEARCH_MONTHLY_LIMIT = 185;
 
 // ── Job expiry + cleanup configuration ───────────────────────────────────────
-const JOB_MAX_AGE_HOURS = 3;
+const JOB_MAX_AGE_HOURS = 240; // 10 days — jobs older than this are removed
 const JOB_FRESH_HOURS = 48;
 const SALVED_JOB_MAX_AGE_HOURS = 48;
 
@@ -184,7 +184,7 @@ async function parseRSS(xml, itemSpec) {
 
 // ── REMOTIVE ──────────────────────────────────────────────────────────────────
 async function fetchRemotive() {
-  const data = await httpGet("https://remotive.com/api/remote-jobs?limit=100");
+  const data = await httpGet("https://remotive.com/api/remote-jobs?limit=500");
   if (!data) return 0;
   const jobs = data.jobs || [];
   let saved = 0;

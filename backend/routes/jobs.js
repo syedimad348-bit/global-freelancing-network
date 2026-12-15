@@ -213,6 +213,11 @@ router.get('/live-cache-status', (req, res) => {
   });
 });
 
+// Escape user-supplied search/filter strings before using them in RegExp
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // GET all jobs with pagination, search and filter
 router.get('/', async (req, res) => {
   try {
@@ -228,7 +233,7 @@ router.get('/', async (req, res) => {
     const skip      = (page - 1) * limit;
 
     // Default: show all jobs but prioritize recently fetched
-    const maxAgeHours = 168; // 7 days - keep all valid jobs in the system
+    const maxAgeHours = 240; // 10 days - keep all valid jobs in the system
     const cutoff = Date.now() - maxAgeHours * 60 * 60 * 1000;
 
     const query = {};
@@ -236,13 +241,14 @@ router.get('/', async (req, res) => {
     const cursor    = req.query.cursor  || '';  // Keyset pagination cursor (fetchedAt timestamp)
 
     if (search) {
+      const s = escapeRegExp(search);
       query.$or = [
-        { title:   { $regex: search, $options: 'i' } },
-        { company: { $regex: search, $options: 'i' } },
+        { title:   { $regex: s, $options: 'i' } },
+        { company: { $regex: s, $options: 'i' } },
       ];
     }
     if (source && source !== 'all') {
-      query.source = { $regex: source, $options: 'i' };
+      query.source = { $regex: escapeRegExp(source), $options: 'i' };
     }
     if (folder && folder !== 'all') {
       query.folder = folder;
@@ -251,10 +257,10 @@ router.get('/', async (req, res) => {
       query.remoteType = remote;
     }
     if (country && country !== 'all') {
-      query.country = new RegExp(country, 'i');
+      query.country = new RegExp(escapeRegExp(country), 'i');
     }
     if (type && type !== 'all') {
-      query.type = new RegExp(type, 'i');
+      query.type = new RegExp(escapeRegExp(type), 'i');
     }
 
     // Only exclude onsite when no specific remote filter is set
